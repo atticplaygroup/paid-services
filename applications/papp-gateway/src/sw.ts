@@ -1,9 +1,10 @@
 /// <reference lib="webworker" />
-import { createPaidVerifiedFetch } from "../../ipfs/src/lib.ts"
-import { userConnection } from "../../papp-sdk/src/transport.ts"
+import { createPaidVerifiedFetch, findNestedError } from "../../ipfs/src/lib.ts"
+import { userConnection, UserServerSessionError } from "../../papp-sdk/src/transport.ts"
 import { budget, rendering, type Functionality } from "../../papp-sdk/src/lib.ts"
 import { loadLatestRelease as loadReleaseFromIndex } from "./releases.ts"
 import { workerConfig } from "./config-store.ts"
+import { discoverServiceIndices } from "../../router/src/discovery.ts"
 declare const self: ServiceWorkerGlobalScope
 const network = globalThis.fetch.bind(globalThis)
 const cacheName = "paid-worker-config-v1"
@@ -18,6 +19,7 @@ async function config() {
 }
 let initialization: Promise<any> | undefined
 let transportKey: string | undefined
+const documentReleases = new Map<string, Awaited<ReturnType<typeof loadReleaseFromIndex>>>()
 async function initializeApp(refreshTransport = false) {
   let transport: any
   if (refreshTransport || !initialization) {
@@ -37,7 +39,10 @@ async function initializeApp(refreshTransport = false) {
     const bootstrapClient = userConnection(c.server, { app: id, proposer: id, profile: c.profile + ":discovery" }, network)
     const userConfig = await (await bootstrapClient.call("/config")).json()
     async function loadLatestRelease(target: string) {
-      return loadReleaseFromIndex(target, userConfig.indices, bootstrapClient.authenticated, (origin, path, proposer, init) => {
+      const indices = userConfig.recursiveDiscovery ? await discoverServiceIndices({
+        indices: userConfig.indices, fetch: bootstrapClient.authenticated, signal: AbortSignal.timeout(35000),
+      }) : userConfig.indices
+      return loadReleaseFromIndex(target, indices, bootstrapClient.authenticated, (origin, path, proposer, init) => {
         const manifestClient = userConnection(c.server, { app: id, proposer, profile: c.profile + ":release:" + proposer }, network)
         return manifestClient.authenticated(origin + path, init)
       })
@@ -46,12 +51,13 @@ async function initializeApp(refreshTransport = false) {
     const userClient = userConnection(c.server, { app: id, proposer: selected.manifest.proposer, profile: c.profile }, network)
     const paid = await userClient.routed()
     const brokers = new Map<string, ReturnType<typeof createPaidVerifiedFetch>>()
-    function ipfsFor(functionality: Functionality) {
+    function ipfsFor(functionality: Functionality, collectionRoot: string) {
       const objects = c.objects ?? functionality
-      const key = JSON.stringify(objects)
+      const root = userConfig.recursiveDiscovery ? collectionRoot : undefined
+      const key = JSON.stringify([objects, root])
       let broker = brokers.get(key)
       if (!broker) {
-        broker = createPaidVerifiedFetch({ fetch: paid, objects, indices: userConfig.indices, indexFetch: userClient.authenticated, delegatedRoutingUrl: c.delegatedRoutingUrl, blockGateway: c.blockGateway, gatewayFetch: userClient.outproxy })
+        broker = createPaidVerifiedFetch({ fetch: paid, objects, collectionRoot: root, indices: userConfig.indices, indexFetch: userClient.authenticated, delegatedRoutingUrl: c.delegatedRoutingUrl, blockGateway: c.blockGateway, gatewayFetch: userClient.authenticated, fatalError: error => findNestedError(error, item => item instanceof UserServerSessionError) })
         brokers.set(key, broker)
         broker.catch(() => brokers.delete(key))
       }
@@ -64,6 +70,13 @@ async function initializeApp(refreshTransport = false) {
 async function loadLatestManifest(id: string) {
   return (await (await initializeApp()).loadLatestRelease(id)).manifest
 }
+function describeError(error: unknown): string {
+  if (error instanceof AggregateError && error.errors.length) {
+    return [error.message, ...error.errors.map(describeError)].join("\n")
+  }
+  return error instanceof Error ? error.message : String(error)
+}
+
 self.addEventListener("install", event => event.waitUntil(self.skipWaiting()))
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()))
 self.addEventListener("fetch", event => {
@@ -80,13 +93,26 @@ self.addEventListener("fetch", event => {
         const old = await config().catch(() => ({}))
         await workerConfig({ ...old, ...c, profile: old.profile ?? crypto.randomUUID() })
         initialization = undefined
+        documentReleases.clear()
       }
       try { await config(); return Response.json({ configured: true }) } catch { return new Response("No user server configured", { status: 404 }) }
     })()); return
   }
-  if (url.hostname === "paid.invalid" || url.origin === self.location.origin || ["ipfs:", "ipns:"].includes(url.protocol)) event.respondWith(handle(request).catch(error => new Response(`PAID: ${error.message}`, { status: 502, headers: { "content-type": "text/plain" } })))
+  if (url.hostname === "paid.invalid" || url.origin === self.location.origin || ["ipfs:", "ipns:"].includes(url.protocol)) event.respondWith(handle(event).catch(async error => {
+    if (error instanceof UserServerSessionError) {
+      const client = event.clientId ? await self.clients.get(event.clientId) : null
+      const current = client?.url ?? (request.mode === "navigate" ? request.url : self.location.origin + "/")
+      const recovery = new URL(error.code === "SIGN_IN_REQUIRED" ? "/login" : "/", error.server)
+      recovery.searchParams.set("return", current)
+      if (request.mode === "navigate") return Response.redirect(recovery.href, 303)
+      if (client && "navigate" in client) await (client as WindowClient).navigate(recovery.href)
+      return new Response(error.code, { status: 403 })
+    }
+    return new Response(`PAID: ${describeError(error)}`, { status: 502, headers: { "content-type": "text/plain" } })
+  }))
 })
-async function handle(request: Request): Promise<Response> {
+async function handle(event: FetchEvent): Promise<Response> {
+  const { request } = event
   const url = new URL(request.url)
   if (request.mode === "navigate" && !await config().catch(() => null)) return network(request)
   const c = await initializeApp(request.mode === "navigate")
@@ -105,8 +131,13 @@ async function handle(request: Request): Promise<Response> {
     if (b.remaining === "0") return new Response("Daily budget exhausted", { status: 402 })
     return c.paid(request)
   }
-  const selected = await c.loadLatestRelease(c.id)
-  const ipfs = await c.ipfsFor(selected.functionality)
+  const navigation = request.mode === "navigate"
+  const selected = (navigation ? undefined : documentReleases.get(event.clientId)) ?? await c.loadLatestRelease(c.id)
+  if (navigation && event.resultingClientId) {
+    if (event.replacesClientId) documentReleases.delete(event.replacesClientId)
+    documentReleases.set(event.resultingClientId, selected)
+  }
+  const ipfs = await c.ipfsFor(selected.functionality, new URL(selected.manifest.webpage).hostname)
   if (["ipfs:", "ipns:"].includes(url.protocol)) return ipfs.fetch(url.href)
   if (/^\/(ipfs|ipns)\//.test(url.pathname)) {
     const [, protocol, name, ...path] = url.pathname.split("/")
@@ -114,9 +145,15 @@ async function handle(request: Request): Promise<Response> {
   }
   const release = selected.manifest
   let path = url.pathname
-  if (request.mode === "navigate" || path === "/") path = "/index.html"
+  if (path.endsWith("/")) path += "index.html"
   const root = release.webpage.replace(/\/$/, "")
-  const response = await ipfs.fetch(root + path, { signal: request.signal })
+  let response = await ipfs.fetch(root + path, { signal: request.signal })
+  // Static sites can publish real nested pages; client-side apps still need
+  // their root document for routes that have no corresponding file.
+  if (navigation && response.status === 404 && path !== "/index.html") {
+    path = "/index.html"
+    response = await ipfs.fetch(root + path, { signal: request.signal })
+  }
   // Force complete verification before a browser can execute the document.
   const bytes = await response.arrayBuffer()
   const headers = new Headers(response.headers)

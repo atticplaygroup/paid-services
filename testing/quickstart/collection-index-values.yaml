@@ -1,0 +1,23 @@
+fullnameOverride: quickstart-index
+env:
+  mysqlDsn: collection:collection-password@tcp(mysql:3306)/collection?parseTime=true
+meter:
+  fullnameOverride: quickstart-index-meter
+  redis:
+    enabled: true
+  account:
+    faucetMode: true
+  priceSeed:
+    entries:
+      - key: p:mysql
+        fields: { METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }
+      - key: p:3:1
+        fields: { METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }
+      - key: p:3:3
+        fields: { METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }
+mysqlHttp:
+  enabled: true
+  adminDsn: root:collection-root@tcp(mysql:3306)/collection
+  access:
+    tables:
+      collection: [index_advertisements, kvstore_advertisements]

@@ -7,6 +7,7 @@ image:
 fullnameOverride: ""
 balanceBackend: redis
 exchangeDatabaseURL: ""
+multiEnvironment: false
 redis:
   enabled: false
   seedJobEnabled: true
@@ -31,3 +32,4 @@ authz:
     - /account.v1.AccountService/CreditBalance
 priceSeed:
   entries: []
+  margins: [] # [{coinType: 1, coinEnvironment: 3, amount: 100}]

@@ -1,0 +1,21 @@
+FROM oven/bun:1.4.2
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+WORKDIR /app/applications/ipfs
+COPY applications/ipfs/package.json applications/ipfs/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY applications/ipfs/src ./src
+WORKDIR /app/applications/router
+COPY applications/router/package.json applications/router/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY applications/router/src ./src
+WORKDIR /app/applications/papp-sdk
+COPY applications/papp-sdk/package.json applications/papp-sdk/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY applications/papp-sdk/src ./src
+WORKDIR /app/testing
+COPY testing/package.json testing/bun.lock ./
+RUN bun install --frozen-lockfile
+WORKDIR /app
+COPY proposer/app-packer/collection.ts ./proposer/app-packer/collection.ts
+COPY testing/quickstart/collection-publish.ts ./testing/quickstart/
+COPY testing/quickstart/chart/files/welcome.txt ./testing/quickstart/welcome.txt

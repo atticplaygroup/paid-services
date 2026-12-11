@@ -20,11 +20,14 @@ type Config struct {
 	ExternalRequestIdHeaderName string `mapstructure:"EXTERNAL_REQUEST_ID_HEADER_NAME"`
 
 	// S3 / MinIO (STORAGE_BACKEND_BLOB_STORAGE)
-	MinioEndpoint  string `mapstructure:"MINIO_ENDPOINT"`
-	MinioBucket    string `mapstructure:"MINIO_BUCKET"`
-	MinioAccessKey string `mapstructure:"MINIO_ACCESS_KEY"`
-	MinioSecretKey string `mapstructure:"MINIO_SECRET_KEY"`
-	S3Secure       bool   `mapstructure:"S3_SECURE"`
+	MinioEndpoint     string `mapstructure:"MINIO_ENDPOINT"`
+	MinioBucket       string `mapstructure:"MINIO_BUCKET"`
+	MinioAccessKey    string `mapstructure:"MINIO_ACCESS_KEY"`
+	MinioSecretKey    string `mapstructure:"MINIO_SECRET_KEY"`
+	S3Secure          bool   `mapstructure:"S3_SECURE"`
+	RetentionCertFile string `mapstructure:"RETENTION_CERT_FILE"`
+	RetentionKeyFile  string `mapstructure:"RETENTION_KEY_FILE"`
+	RetentionOrigins  string `mapstructure:"RETENTION_ORIGINS"`
 }
 
 func LoadConfig(name string, path string) (config Config) {
@@ -40,6 +43,7 @@ func LoadConfig(name string, path string) (config Config) {
 	for _, k := range []string{
 		"MINIO_ENDPOINT", "MINIO_BUCKET", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "S3_SECURE",
 		"REDIS_HOST", "REDIS_PORT", "GRPC_PORT", "BILLING_SERVER_ADDRESS",
+		"RETENTION_CERT_FILE", "RETENTION_KEY_FILE", "RETENTION_ORIGINS",
 	} {
 		_ = viper.BindEnv(k)
 	}

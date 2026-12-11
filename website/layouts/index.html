@@ -1,0 +1,26 @@
+{{ define "main" }}
+<section class="intro">
+  <h1>PAID Services</h1>
+  <p>Build applications that discover providers and pay for the resources they use.</p>
+  <div class="actions">
+    <a class="button" href="{{ (.Site.GetPage "/docs/quickstart").RelPermalink }}">Run the quickstart</a>
+    <a href="{{ (.Site.GetPage "/docs").RelPermalink }}">Read the documentation</a>
+  </div>
+</section>
+<section class="demos" aria-labelledby="demos">
+  <h2 id="demos">Try a pApp</h2>
+  <p>Run a local user server to connect to the devnet demos.</p>
+  <div class="demo-grid">
+    <article>
+      <h3>Echo server</h3>
+      <p>Send a message and see which provider answered.</p>
+      {{ with .Site.Params.echoURL }}<a href="{{ . }}">Open Echo</a>{{ else }}<a href="{{ (.Site.GetPage "/docs/proposer-guide/papp").RelPermalink }}">Set up a pApp</a>{{ end }}
+    </article>
+    <article>
+      <h3>Conduit</h3>
+      <p>Read articles from a PAID database replica and publish through the proposer.</p>
+      {{ with .Site.Params.conduitURL }}<a href="{{ . }}">Open Conduit</a>{{ else }}<a href="{{ (.Site.GetPage "/docs/tutorials/proposer/realworld/overview").RelPermalink }}">Run Conduit locally</a>{{ end }}
+    </article>
+  </div>
+</section>
+{{ end }}

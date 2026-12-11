@@ -1,0 +1,21 @@
+fullnameOverride: site-index
+env:
+  mysqlDsn: site:site-password@tcp(mysql:3306)/site?parseTime=true
+meter:
+  fullnameOverride: site-index-meter
+  redis: { enabled: true }
+  account: { faucetMode: true }
+  priceSeed:
+    entries:
+      - key: p:mysql
+        fields: { METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }
+      - key: p:3:1
+        fields: { METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }
+      - key: p:3:3
+        fields: { METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }
+mysqlHttp:
+  enabled: true
+  adminDsn: root:site-root@tcp(mysql:3306)/site
+  access:
+    tables:
+      site: [advertisements, index_advertisements, kvstore_advertisements]

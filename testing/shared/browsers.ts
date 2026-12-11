@@ -16,7 +16,7 @@ async function run(...command: string[]) {
 
 // Firefox needs a trusted CA in its NSS profile; accepting a page's TLS warning
 // or ignoreHTTPSErrors does not reliably trust service-worker script requests.
-export async function launchBrowser(name: PappBrowser | "chromium", tls?: { ca: string; spki: string }): Promise<{ context: BrowserContext; close(): Promise<void> }> {
+export async function launchBrowser(name: PappBrowser | "chromium", tls?: { ca: string; spki: string; hostResolverRules?: string }): Promise<{ context: BrowserContext; close(): Promise<void> }> {
   if (name === "firefox" && tls) {
     const profile = await mkdtemp("/tmp/paid-firefox-")
     try {
@@ -39,7 +39,7 @@ export async function launchBrowser(name: PappBrowser | "chromium", tls?: { ca: 
     }
     const browser = name === "webkit" ? await webkit.launch() : name === "firefox" ? await firefox.launch() : await chromium.launch({
       ...(name === "chrome" ? { channel: "chrome" } : name === "edge" ? { channel: "msedge" } : {}),
-      args: ["--no-sandbox", ...(tls ? [`--ignore-certificate-errors-spki-list=${tls.spki}`] : [])],
+      args: ["--no-sandbox", ...(tls ? [`--ignore-certificate-errors-spki-list=${tls.spki}`] : []), ...(tls?.hostResolverRules ? [`--host-resolver-rules=${tls.hostResolverRules}`] : [])],
     })
     try {
       const context = await browser.newContext()

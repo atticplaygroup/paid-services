@@ -43,17 +43,24 @@ func (q *Queries) AddDepositRecord(ctx context.Context, arg AddDepositRecordPara
 const changeBalance = `-- name: ChangeBalance :one
 UPDATE accounts
 SET balance = balance + $1
-WHERE principal = $2
-RETURNING account_id, principal, balance, create_time, expire_time, privilege
+WHERE principal = $2 AND coin_type = COALESCE(NULLIF($3::int, 0), 1) AND coin_environment = COALESCE(NULLIF($4::int, 0), 4)
+RETURNING account_id, principal, balance, create_time, expire_time, privilege, coin_type, coin_environment
 `
 
 type ChangeBalanceParams struct {
-	BalanceChange int64
-	Principal     string
+	BalanceChange   int64
+	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
 }
 
 func (q *Queries) ChangeBalance(ctx context.Context, arg ChangeBalanceParams) (Account, error) {
-	row := q.db.QueryRow(ctx, changeBalance, arg.BalanceChange, arg.Principal)
+	row := q.db.QueryRow(ctx, changeBalance,
+		arg.BalanceChange,
+		arg.Principal,
+		arg.CoinType,
+		arg.CoinEnvironment,
+	)
 	var i Account
 	err := row.Scan(
 		&i.AccountID,
@@ -62,6 +69,8 @@ func (q *Queries) ChangeBalance(ctx context.Context, arg ChangeBalanceParams) (A
 		&i.CreateTime,
 		&i.ExpireTime,
 		&i.Privilege,
+		&i.CoinType,
+		&i.CoinEnvironment,
 	)
 	return i, err
 }
@@ -69,19 +78,26 @@ func (q *Queries) ChangeBalance(ctx context.Context, arg ChangeBalanceParams) (A
 const deductBalance = `-- name: DeductBalance :one
 UPDATE accounts
 SET balance = balance + $1
-WHERE principal = $2
+WHERE principal = $2 AND coin_type = COALESCE(NULLIF($3::int, 0), 1) AND coin_environment = COALESCE(NULLIF($4::int, 0), 4)
 AND expire_time > CURRENT_TIMESTAMP
 AND balance + $1 >= 0
 RETURNING balance
 `
 
 type DeductBalanceParams struct {
-	BalanceChange int64
-	Principal     string
+	BalanceChange   int64
+	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
 }
 
 func (q *Queries) DeductBalance(ctx context.Context, arg DeductBalanceParams) (int64, error) {
-	row := q.db.QueryRow(ctx, deductBalance, arg.BalanceChange, arg.Principal)
+	row := q.db.QueryRow(ctx, deductBalance,
+		arg.BalanceChange,
+		arg.Principal,
+		arg.CoinType,
+		arg.CoinEnvironment,
+	)
 	var balance int64
 	err := row.Scan(&balance)
 	return balance, err
@@ -89,11 +105,17 @@ func (q *Queries) DeductBalance(ctx context.Context, arg DeductBalanceParams) (i
 
 const deleteAccountByPrincipal = `-- name: DeleteAccountByPrincipal :execrows
 DELETE FROM accounts
-WHERE principal = $1
+WHERE principal = $1 AND coin_type = COALESCE(NULLIF($2::int, 0), 1) AND coin_environment = COALESCE(NULLIF($3::int, 0), 4)
 `
 
-func (q *Queries) DeleteAccountByPrincipal(ctx context.Context, principal string) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteAccountByPrincipal, principal)
+type DeleteAccountByPrincipalParams struct {
+	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
+}
+
+func (q *Queries) DeleteAccountByPrincipal(ctx context.Context, arg DeleteAccountByPrincipalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAccountByPrincipal, arg.Principal, arg.CoinType, arg.CoinEnvironment)
 	if err != nil {
 		return 0, err
 	}
@@ -127,15 +149,45 @@ func (q *Queries) DeleteInvalidAccounts(ctx context.Context) ([]int64, error) {
 	return items, nil
 }
 
-const getAccount = `-- name: GetAccount :one
-SELECT
-  account_id, principal, balance, create_time, expire_time, privilege
-FROM accounts
-WHERE principal = $1
+const extendAccountExpiry = `-- name: ExtendAccountExpiry :exec
+UPDATE accounts
+SET expire_time = CURRENT_TIMESTAMP + $1::interval
+WHERE principal = $2 AND coin_type = COALESCE(NULLIF($3::int, 0), 1) AND coin_environment = COALESCE(NULLIF($4::int, 0), 4)
+AND expire_time > CURRENT_TIMESTAMP
 `
 
-func (q *Queries) GetAccount(ctx context.Context, principal string) (Account, error) {
-	row := q.db.QueryRow(ctx, getAccount, principal)
+type ExtendAccountExpiryParams struct {
+	Ttl             pgtype.Interval
+	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
+}
+
+func (q *Queries) ExtendAccountExpiry(ctx context.Context, arg ExtendAccountExpiryParams) error {
+	_, err := q.db.Exec(ctx, extendAccountExpiry,
+		arg.Ttl,
+		arg.Principal,
+		arg.CoinType,
+		arg.CoinEnvironment,
+	)
+	return err
+}
+
+const getAccount = `-- name: GetAccount :one
+SELECT
+  account_id, principal, balance, create_time, expire_time, privilege, coin_type, coin_environment
+FROM accounts
+WHERE principal = $1 AND coin_type = COALESCE(NULLIF($2::int, 0), 1) AND coin_environment = COALESCE(NULLIF($3::int, 0), 4)
+`
+
+type GetAccountParams struct {
+	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
+}
+
+func (q *Queries) GetAccount(ctx context.Context, arg GetAccountParams) (Account, error) {
+	row := q.db.QueryRow(ctx, getAccount, arg.Principal, arg.CoinType, arg.CoinEnvironment)
 	var i Account
 	err := row.Scan(
 		&i.AccountID,
@@ -144,6 +196,8 @@ func (q *Queries) GetAccount(ctx context.Context, principal string) (Account, er
 		&i.CreateTime,
 		&i.ExpireTime,
 		&i.Privilege,
+		&i.CoinType,
+		&i.CoinEnvironment,
 	)
 	return i, err
 }
@@ -151,24 +205,34 @@ func (q *Queries) GetAccount(ctx context.Context, principal string) (Account, er
 const insertAccount = `-- name: InsertAccount :one
 INSERT INTO accounts (
   principal,
+  coin_type,
+  coin_environment,
   balance,
   privilege,
   create_time,
   expire_time
 ) VALUES (
-  $1, $2, 'user', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + $3::interval
+  $1, COALESCE(NULLIF($2::int, 0), 1), COALESCE(NULLIF($3::int, 0), 4), $4, 'user', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + $5::interval
 )
 RETURNING account_id
 `
 
 type InsertAccountParams struct {
-	Principal string
-	Balance   int64
-	Ttl       pgtype.Interval
+	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
+	Balance         int64
+	Ttl             pgtype.Interval
 }
 
 func (q *Queries) InsertAccount(ctx context.Context, arg InsertAccountParams) (int64, error) {
-	row := q.db.QueryRow(ctx, insertAccount, arg.Principal, arg.Balance, arg.Ttl)
+	row := q.db.QueryRow(ctx, insertAccount,
+		arg.Principal,
+		arg.CoinType,
+		arg.CoinEnvironment,
+		arg.Balance,
+		arg.Ttl,
+	)
 	var account_id int64
 	err := row.Scan(&account_id)
 	return account_id, err
@@ -177,26 +241,38 @@ func (q *Queries) InsertAccount(ctx context.Context, arg InsertAccountParams) (i
 const lockAccountByPrincipal = `-- name: LockAccountByPrincipal :one
 SELECT account_id
 FROM accounts
-WHERE principal = $1
+WHERE principal = $1 AND coin_type = COALESCE(NULLIF($2::int, 0), 1) AND coin_environment = COALESCE(NULLIF($3::int, 0), 4)
 FOR UPDATE
 `
 
-func (q *Queries) LockAccountByPrincipal(ctx context.Context, principal string) (int64, error) {
-	row := q.db.QueryRow(ctx, lockAccountByPrincipal, principal)
+type LockAccountByPrincipalParams struct {
+	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
+}
+
+func (q *Queries) LockAccountByPrincipal(ctx context.Context, arg LockAccountByPrincipalParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockAccountByPrincipal, arg.Principal, arg.CoinType, arg.CoinEnvironment)
 	var account_id int64
 	err := row.Scan(&account_id)
 	return account_id, err
 }
 
 const queryBalance = `-- name: QueryBalance :one
-SELECT account_id, principal, balance, create_time, expire_time, privilege
+SELECT account_id, principal, balance, create_time, expire_time, privilege, coin_type, coin_environment
 FROM accounts
-WHERE principal = $1
+WHERE principal = $1 AND coin_type = COALESCE(NULLIF($2::int, 0), 1) AND coin_environment = COALESCE(NULLIF($3::int, 0), 4)
 AND expire_time > CURRENT_TIMESTAMP
 `
 
-func (q *Queries) QueryBalance(ctx context.Context, principal string) (Account, error) {
-	row := q.db.QueryRow(ctx, queryBalance, principal)
+type QueryBalanceParams struct {
+	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
+}
+
+func (q *Queries) QueryBalance(ctx context.Context, arg QueryBalanceParams) (Account, error) {
+	row := q.db.QueryRow(ctx, queryBalance, arg.Principal, arg.CoinType, arg.CoinEnvironment)
 	var i Account
 	err := row.Scan(
 		&i.AccountID,
@@ -205,20 +281,28 @@ func (q *Queries) QueryBalance(ctx context.Context, principal string) (Account, 
 		&i.CreateTime,
 		&i.ExpireTime,
 		&i.Privilege,
+		&i.CoinType,
+		&i.CoinEnvironment,
 	)
 	return i, err
 }
 
 const queryBalanceForShare = `-- name: QueryBalanceForShare :one
-SELECT account_id, principal, balance, create_time, expire_time, privilege
+SELECT account_id, principal, balance, create_time, expire_time, privilege, coin_type, coin_environment
 FROM accounts
-WHERE principal = $1
+WHERE principal = $1 AND coin_type = COALESCE(NULLIF($2::int, 0), 1) AND coin_environment = COALESCE(NULLIF($3::int, 0), 4)
 AND expire_time > CURRENT_TIMESTAMP
 FOR SHARE
 `
 
-func (q *Queries) QueryBalanceForShare(ctx context.Context, principal string) (Account, error) {
-	row := q.db.QueryRow(ctx, queryBalanceForShare, principal)
+type QueryBalanceForShareParams struct {
+	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
+}
+
+func (q *Queries) QueryBalanceForShare(ctx context.Context, arg QueryBalanceForShareParams) (Account, error) {
+	row := q.db.QueryRow(ctx, queryBalanceForShare, arg.Principal, arg.CoinType, arg.CoinEnvironment)
 	var i Account
 	err := row.Scan(
 		&i.AccountID,
@@ -227,6 +311,8 @@ func (q *Queries) QueryBalanceForShare(ctx context.Context, principal string) (A
 		&i.CreateTime,
 		&i.ExpireTime,
 		&i.Privilege,
+		&i.CoinType,
+		&i.CoinEnvironment,
 	)
 	return i, err
 }
@@ -250,44 +336,38 @@ func (q *Queries) UpdateAccountBalance(ctx context.Context, arg UpdateAccountBal
 	return err
 }
 
-const extendAccountExpiry = `-- name: ExtendAccountExpiry :exec
-UPDATE accounts
-SET expire_time = CURRENT_TIMESTAMP + $1::interval
-WHERE principal = $2
-AND expire_time > CURRENT_TIMESTAMP
-`
-
-func (q *Queries) ExtendAccountExpiry(ctx context.Context, arg ExtendAccountExpiryParams) error {
-	_, err := q.db.Exec(ctx, extendAccountExpiry, arg.Ttl, arg.Principal)
-	return err
-}
-
 const upsertAccount = `-- name: UpsertAccount :one
 INSERT INTO accounts (
   principal,
+  coin_type,
+  coin_environment,
   balance,
   privilege,
   create_time,
   expire_time
 ) VALUES (
-  $1, $2, $3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + $4::interval
+  $1, COALESCE(NULLIF($2::int, 0), 1), COALESCE(NULLIF($3::int, 0), 4), $4, $5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + $6::interval
 )
-ON CONFLICT (principal) DO UPDATE SET
+ON CONFLICT (principal, coin_type, coin_environment) DO UPDATE SET
   balance = accounts.balance + EXCLUDED.balance,
-  expire_time = accounts.expire_time + $4::interval
-RETURNING account_id, principal, balance, create_time, expire_time, privilege
+  expire_time = accounts.expire_time + $6::interval
+RETURNING account_id, principal, balance, create_time, expire_time, privilege, coin_type, coin_environment
 `
 
 type UpsertAccountParams struct {
-	Principal string
-	Balance   int64
-	Privilege string
-	Ttl       pgtype.Interval
+	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
+	Balance         int64
+	Privilege       string
+	Ttl             pgtype.Interval
 }
 
 func (q *Queries) UpsertAccount(ctx context.Context, arg UpsertAccountParams) (Account, error) {
 	row := q.db.QueryRow(ctx, upsertAccount,
 		arg.Principal,
+		arg.CoinType,
+		arg.CoinEnvironment,
 		arg.Balance,
 		arg.Privilege,
 		arg.Ttl,
@@ -300,6 +380,8 @@ func (q *Queries) UpsertAccount(ctx context.Context, arg UpsertAccountParams) (A
 		&i.CreateTime,
 		&i.ExpireTime,
 		&i.Privilege,
+		&i.CoinType,
+		&i.CoinEnvironment,
 	)
 	return i, err
 }

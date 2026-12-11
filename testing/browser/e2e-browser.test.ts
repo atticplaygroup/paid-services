@@ -44,7 +44,7 @@ test("signed OCI frontend runs from file:// and routes paid browser echo request
   }))
   const scoring = await Bun.file(root + "testing/routing/scoring.json").json()
   const publication = { maintainer: owner, name: "echo/frontend", tag: "v1" }
-  const files = await packFrontend(root + "examples/echo-server/frontend/index.ts", { indices: [index], providerScorings: [scoring], functionality }, await Bun.file(root + "examples/echo-server/frontend/index.html").text())
+  const files = await packFrontend(root + "examples/echo-server/frontend/standalone.ts", { indices: [index], providerScorings: [scoring], functionality }, await Bun.file(root + "examples/echo-server/frontend/index.html").text())
   await publishFiles(publishClient, publication, files)
   // The expected proposer is supplied by the launcher, not the downloaded page.
   await expect(downloadFiles(reader, { ...publication, maintainer: variantOwner })).rejects.toThrow()

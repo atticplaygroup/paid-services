@@ -1,9 +1,14 @@
+backend:
+  enabled: true
+  serviceSuffix: "-index"
+
 fullnameOverride: ""
 indexImage:
   repository: ghcr.io/atticplaygroup/paid-services/infrastructure
   tag: ""
   pullPolicy: IfNotPresent
 env:
+  exposeCreditBalance: true
   enabledScorers: []
   mysqlDsn: ""
   trustedIndices: []
@@ -11,6 +16,7 @@ env:
   outproxyCaSecretName: ""
   providerManifest: "{}"
   deductionLogName: index_deduction
+  backendMeterService: ""
   accountDomains: ["account.index"]
   tlsSecretName: ""
 meter:

@@ -79,6 +79,17 @@ var (
 )
 
 func RefreshDb(testDb *sql.DB, migrations migrate.MigrationSource) {
+	// The old schema requires one account per principal, so clear fixture data
+	// before rolling back a schema containing several environment accounts.
+	var accountsExist bool
+	if err := testDb.QueryRow(`SELECT to_regclass('accounts') IS NOT NULL`).Scan(&accountsExist); err != nil {
+		log.Fatalf("Failed to inspect accounts table: %v", err)
+	}
+	if accountsExist {
+		if _, err := testDb.Exec(`TRUNCATE accounts CASCADE`); err != nil {
+			log.Fatalf("Failed to clear fixture accounts: %v", err)
+		}
+	}
 	_, downErr := migrate.Exec(testDb, "postgres", migrations, migrate.Down)
 	if downErr != nil {
 		var tableCount int

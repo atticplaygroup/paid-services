@@ -31,15 +31,12 @@ WORKDIR /app/applications/papp-gateway
 COPY applications/papp-gateway/package.json applications/papp-gateway/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY applications/papp-gateway/src ./src
-WORKDIR /app/applications/user-server
-COPY applications/user-server/package.json applications/user-server/bun.lock ./
-RUN bun install --frozen-lockfile
-COPY applications/user-server/src ./src
 WORKDIR /app
 COPY proposer/app-packer ./proposer/app-packer
 COPY testing/package.json testing/bun.lock ./testing/
 RUN cd testing && bun install --frozen-lockfile
 COPY testing/routing/helpers.ts ./testing/routing/helpers.ts
+COPY testing/fixtures ./testing/fixtures
 COPY testing/shared ./testing/shared
 COPY testing/papp ./testing/papp
 COPY --from=ipfs/kubo:v0.38.2 /usr/local/bin/ipfs /usr/local/bin/ipfs

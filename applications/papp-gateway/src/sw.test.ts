@@ -14,7 +14,7 @@ test("worker initializes and loads updates without a gateway manifest endpoint",
   const blocks = new Map<string, Uint8Array>()
   let advertisement: any, anchor: any
   async function publish(version: number, corrupt = false) {
-    const packed = await packFiles({ "index.html": new TextEncoder().encode(`<h1>Release ${version}</h1>`) })
+    const packed = await packFiles({ "index.html": new TextEncoder().encode(`<h1>Release ${version}</h1>`), "docs/quickstart/index.html": new TextEncoder().encode(`<h1>Quickstart ${version}</h1>`) })
     for (const [cid, bytes] of packed.blocks) blocks.set(cid, bytes)
     const manifest = await signManifest(key, { name: "worker-test", proposer, version, webpage: `ipfs://${packed.root}`, functionality: { behavior: { name: "papp-render", maintainer: proposer, tag: "v1" }, variant: { name: id, maintainer: proposer, tag: releaseTag(new Date(Date.UTC(2026, 10, version))) } } })
     if (corrupt) manifest.signature = manifest.signature.slice(0, -4) + "AAAA"
@@ -39,7 +39,6 @@ test("worker initializes and loads updates without a gateway manifest endpoint",
     }
     expect(url.origin).toBe("https://user.test")
     if (url.pathname === "/config") return Response.json({ indices: ["https://index.test"], providerScorings: [] })
-    if (url.pathname === "/token") return Response.json({ accessToken: "fixture-proof" })
     if (url.pathname === "/outproxy") {
       const upstream = await request.json()
       upstreams.push(upstream.url)
@@ -47,9 +46,9 @@ test("worker initializes and loads updates without a gateway manifest endpoint",
         const cid = new URL(upstream.url).pathname.split("/").pop()!
         return blocks.has(cid) ? new Response(blocks.get(cid)) : new Response(null, { status: 404 })
       }
-      expect(upstream.headers).toContainEqual(["authorization", "Bearer fixture-proof"])
+      expect(upstream.paid).toBe(true)
       if (upstream.url === "https://index.test/sql") {
-        expect(request.headers.get("x-paid-app")).toBe(id)
+        expect(request.headers.has("x-paid-app")).toBe(false)
         return Response.json({ columns: ["advertisement"], rows: [[advertisement]] })
       }
       if (upstream.url.endsWith("/GetProtectedValueAnchor")) return Response.json({ anchor })
@@ -61,11 +60,11 @@ test("worker initializes and loads updates without a gateway manifest endpoint",
     }
     throw new Error("Unexpected request: " + request.url)
   })
-  async function request(path = "/papp-manifest", navigation = false) {
+  async function request(path = "/papp-manifest", navigation = false, clientId = "") {
     let response: Promise<Response> | undefined
     const request = new Request(origin + path)
     if (navigation) Object.defineProperty(request, "mode", { value: "navigate" })
-    handlers.get("fetch")!({ request, respondWith(value: Promise<Response>) { response = value } })
+    handlers.get("fetch")!({ request, clientId: navigation ? "" : clientId, resultingClientId: navigation ? clientId : "", respondWith(value: Promise<Response>) { response = value } })
     if (!response) throw new Error("worker did not intercept manifest request")
     return response
   }
@@ -73,9 +72,12 @@ test("worker initializes and loads updates without a gateway manifest endpoint",
     await import("./sw.ts")
     expect(((await (await request()).json()) as PappManifest).version).toBe(1)
     expect(await (await request("/index.html")).text()).toBe("<h1>Release 1</h1>")
+    expect(await (await request("/docs/quickstart/", true)).text()).toBe("<h1>Quickstart 1</h1>")
+    expect(await (await request("/conduit", true, "first-page")).text()).toBe("<h1>Release 1</h1>")
     await publish(2)
     expect(((await (await request()).json()) as PappManifest).version).toBe(2)
     expect(await (await request("/index.html")).text()).toBe("<h1>Release 2</h1>")
+    expect(await (await request("/index.html", false, "first-page")).text()).toBe("<h1>Release 1</h1>")
     // A reload must see a changed gateway transport without rewriting the
     // user's saved profile or requiring another trip through configuration.
     transport.blockGateway = "https://kubo.test"

@@ -34,10 +34,20 @@ spec:
               value: "http://{{ required "oci.env.deductionAddress must be non-empty" .Values.env.deductionAddress }}"
             - name: DEDUCTION_AMOUNT
               value: "{{ .Values.env.deductionAmount }}"
+            - name: DISABLE_METERING
+              value: {{ .Values.env.disableMetering | quote }}
             - name: READ_ONLY_MODE
               value: {{ .Values.env.readOnlyMode | quote }}
+            {{- if .Values.env.dpopPrivateKeySecret }}
+            - name: DPOP_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.env.dpopPrivateKeySecret | quote }}
+                  key: DPOP_PRIVATE_KEY
+            {{- else }}
             - name: DPOP_MASTER_SECRET
-              value: {{ required "oci.env.dpopMasterSecret must be non-empty" .Values.env.dpopMasterSecret | quote }}
+              value: {{ required "oci.env.dpopMasterSecret or oci.env.dpopPrivateKeySecret is required" .Values.env.dpopMasterSecret | quote }}
+            {{- end }}
           ports:
             - { name: http, containerPort: 3000 }
           {{- if .Values.env.outproxyCaSecretName }}

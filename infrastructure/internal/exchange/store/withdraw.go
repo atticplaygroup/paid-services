@@ -25,7 +25,7 @@ func (s *Store) WithdrawTx(ctx context.Context, arg WithdrawTxParams) (*db.Withd
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	qtx := s.WithTx(tx)
 	if arg.WithdrawAll {
-		if account, err := qtx.QueryBalanceForShare(ctx, arg.Principal); err != nil {
+		if account, err := qtx.QueryBalanceForShare(ctx, db.QueryBalanceForShareParams{Principal: arg.Principal, CoinType: arg.CoinType, CoinEnvironment: arg.CoinEnvironment}); err != nil {
 			return nil, err
 		} else {
 			arg.Amount = account.Balance - arg.PriorityFee
@@ -41,8 +41,10 @@ func (s *Store) WithdrawTx(ctx context.Context, arg WithdrawTxParams) (*db.Withd
 		return nil, err
 	}
 	if _, err := qtx.ChangeBalance(ctx, db.ChangeBalanceParams{
-		Principal:     arg.Principal,
-		BalanceChange: -withdraw.Amount - withdraw.PriorityFee,
+		Principal:       arg.Principal,
+		BalanceChange:   -withdraw.Amount - withdraw.PriorityFee,
+		CoinType:        withdraw.CoinType,
+		CoinEnvironment: withdraw.CoinEnvironment,
 	}); err != nil {
 		return nil, err
 	}
@@ -72,8 +74,10 @@ func (s *Store) CancelWithdrawTx(ctx context.Context, arg CancelWithdrawTxParams
 		return err
 	}
 	if _, err := qtx.ChangeBalance(ctx, db.ChangeBalanceParams{
-		Principal:     arg.Principal,
-		BalanceChange: withdraw.Amount + withdraw.PriorityFee,
+		Principal:       arg.Principal,
+		BalanceChange:   withdraw.Amount + withdraw.PriorityFee,
+		CoinType:        withdraw.CoinType,
+		CoinEnvironment: withdraw.CoinEnvironment,
 	}); err != nil {
 		return err
 	}

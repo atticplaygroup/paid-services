@@ -7,11 +7,12 @@ import (
 )
 
 type StatResult struct {
-	Exists bool
-	Key    string
-	Name   string
-	Size   int64
-	Ttl    time.Duration
+	Exists    bool
+	Key       string
+	Name      string
+	Size      int64
+	Ttl       time.Duration
+	ExpiresAt time.Time
 }
 
 type IKvStore interface {

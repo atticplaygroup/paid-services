@@ -20,14 +20,12 @@ the rendering functionality and navigates to the verified target origin.
 `X-PAID-Retry: true` permits retrying read-only SQL POSTs; writes should use false.
 Traditional OIDC mutations go directly to the proposer URL pinned by the app.
 
-The worker installs before application code loads. On first access it navigates
-to `config.<gateway>`, where the user enters a user-server URL. That origin saves
-the address and remembers visited apps. A redirect returns the address to the
-app's worker, which stores it in IndexedDB with a persistent worker profile.
-Existing CacheStorage configuration migrates on first use.
-The bounce carries configuration only; each provider request obtains its own
-URL/method-bound proof through `/token`. The user server's `/outproxy` transports
-the resulting request, allowing HTTPS apps to use providers on private networks.
+The worker installs before application code loads. With a hosted user server,
+the gateway checks the user's session and sends them to sign in or approve the
+pApp when needed. The user server stores approvals by account and exact pApp
+origin. The worker sends paid requests, including IPFS block reads, through
+`/outproxy`; the user server obtains the URL/method-bound provider proof and
+forwards the request. Provider targets resolving to private addresses are blocked.
 No wallet or private PAID client key is sent to the application.
 
 Release discovery runs in the worker. It queries the user's indices for the app
@@ -72,32 +70,35 @@ application.
 
 ## Run the user server
 
-Install dependencies in `applications/cashier`, `applications/client-auth`,
-`applications/router`, and `applications/user-server` with `bun install
---frozen-lockfile`. Set `CASHIER_CONFIG_FILE` to a private cashier JSON file (see
-[cashier](cashier.md)), `USER_SERVER_DATABASE` to a durable SQLite path, and
-`USER_SERVER_CONFIG` to JSON with `indices`, `providerScorings`, `dailyBudget`,
-optional `appPercentages`, and optional `proposerPercentages`. Then run:
+Deploy `charts/papp-gateway` with `userServer.enabled=true`, a public
+`userServer.origin`, an OIDC issuer and client ID, and a Kubernetes Secret
+named by `userServer.secretName`. The Secret must contain `mysql-url` and a
+random `session-secret` of at least 32 bytes; it may contain
+`oidc-client-secret`. Configure a cashier Secret via `userServer.cashierSecret`
+with its `config.json` (see [cashier](cashier.md)). Configure persistent MySQL
+separately. Settings, approvals, profiles and provider credit purchases are
+stored per OIDC issuer and subject in MySQL.
 
-```sh
-bun applications/user-server/src/server.ts
-```
+Enable `userServer.meterEnabled` for the included meter, or configure both
+`userServer.meterAccountUrl` and `userServer.meterDeductionUrl` for an existing
+meter. For local use without metering, explicitly set `userServer.meterDisabled`.
+The included meter uses a persistent Redis-compatible store for balances and
+prices; user settings and approvals stay in MySQL. Set meter prices for the
+deployment in `meter.priceSeed.entries`.
 
-Use its configuration page to edit routing preferences and budgets and inspect
-wallet details. Its API exposes `/config`, `/wallet`, `/budget`, `/token`, and
-`/outproxy`; worker calls identify `X-PAID-App`, `X-PAID-Proposer`, and
-`X-PAID-Profile`. Cashier profiles derive separate client identities from the
-server's master secret. Successful provider deposits add spending records in
-SQLite. Budgets reset at UTC midnight; app and proposer percentages constrain
-the shared total. Remaining provider points are treated as already spent.
-Concurrent requests and crashes can affect budget accounting precision.
-Caller authentication is not implemented; run this deployment on a user's private network.
+The configuration page edits routing and the total daily budget and manages
+approved pApps and their relative budget weights. Provider credit purchases
+count toward the daily budget; meter charges are separate. Budgets reset at UTC
+midnight. Concurrent requests can affect budget precision. `/token` is disabled
+by default; `userServer.allowDebugToken` enables it for debugging only, and its
+provider requests bypass user-server metering. Existing SQLite state can be imported once
+using `applications/papp-gateway/src/user-server/import-sqlite.ts` with an explicitly chosen
+OIDC issuer and subject.
 
-For Kubernetes, build `docker/user-server.Dockerfile`, create a Secret containing
-`config.json`, and install `charts/user-server` with `walletSecret` naming it.
-The chart provisions persistent storage and an optional HTTPS Ingress. A private
-HTTPS endpoint must be reachable from the browser. For local TLS, server processes
-also accept `TLS_CERT` and `TLS_KEY` paths.
+For a WebSocket, connect to `wss://<user-server>/ws?url=<encoded-provider-url>`
+from an approved pApp. The user server authenticates the browser session and
+signs the provider handshake. `userServer.wsMaxSeconds` controls the connection duration limit in the Helm
+chart and defaults to 10 seconds (`USER_SERVER_WS_MAX_SECONDS` outside Kubernetes).
 
 ## Publish your own app
 

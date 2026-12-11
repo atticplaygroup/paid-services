@@ -5,6 +5,7 @@ image:
   pullPolicy: IfNotPresent
 envoyImage:
   repository: envoyproxy/envoy
+  # Funding limits use dynamic per-IP descriptors supported by this version.
   tag: v1.38.3
   pullPolicy: IfNotPresent
 fullnameOverride: ""
@@ -20,6 +21,11 @@ tokenIssuer: ""
 # Each entry is {kid: "...", x: "<base64url-public-key>"}.
 tokenRetiredPublicKeys: []
 walletMnemonic: ""
+suiNetworkWallets: {} # network-to-mnemonic map; or put suiNetworkWallets JSON in identitySecret
+fundingRateLimit:
+  requestsPerMinute: 1000
+  maxTrackedIPs: 10000
+  xffNumTrustedHops: 0
 messageAuthTimeout: "10s"
 maxDepositEpochGap: "10"
 maxExpirationExtension: "86400"
@@ -31,7 +37,9 @@ requestIdHeaderName: x-request-id
 tokenCoinType: 1
 tokenCoinEnvironment: 4
 env:
+  exposeCreditBalance: true
   accountDomains: []
+  tlsSecretName: ""
   # - account.exchange.example.com
   # - account.envoy
   providerManifest: "{}"

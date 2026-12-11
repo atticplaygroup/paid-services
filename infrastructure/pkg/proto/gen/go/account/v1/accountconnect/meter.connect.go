@@ -39,12 +39,16 @@ const (
 	// DeductionServiceScheduleExternalDeductionProcedure is the fully-qualified name of the
 	// DeductionService's ScheduleExternalDeduction RPC.
 	DeductionServiceScheduleExternalDeductionProcedure = "/account.v1.DeductionService/ScheduleExternalDeduction"
+	// DeductionServiceSelectEnvironmentProcedure is the fully-qualified name of the DeductionService's
+	// SelectEnvironment RPC.
+	DeductionServiceSelectEnvironmentProcedure = "/account.v1.DeductionService/SelectEnvironment"
 )
 
 // DeductionServiceClient is a client for the account.v1.DeductionService service.
 type DeductionServiceClient interface {
 	ReportUsage(context.Context, *connect.Request[v1.ReportUsageRequest]) (*connect.Response[v1.ReportUsageResponse], error)
 	ScheduleExternalDeduction(context.Context, *connect.Request[v1.ScheduleExternalDeductionRequest]) (*connect.Response[v1.ScheduleExternalDeductionResponse], error)
+	SelectEnvironment(context.Context, *connect.Request[v1.SelectEnvironmentRequest]) (*connect.Response[v1.SelectEnvironmentResponse], error)
 }
 
 // NewDeductionServiceClient constructs a client for the account.v1.DeductionService service. By
@@ -70,6 +74,12 @@ func NewDeductionServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(deductionServiceMethods.ByName("ScheduleExternalDeduction")),
 			connect.WithClientOptions(opts...),
 		),
+		selectEnvironment: connect.NewClient[v1.SelectEnvironmentRequest, v1.SelectEnvironmentResponse](
+			httpClient,
+			baseURL+DeductionServiceSelectEnvironmentProcedure,
+			connect.WithSchema(deductionServiceMethods.ByName("SelectEnvironment")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -77,6 +87,7 @@ func NewDeductionServiceClient(httpClient connect.HTTPClient, baseURL string, op
 type deductionServiceClient struct {
 	reportUsage               *connect.Client[v1.ReportUsageRequest, v1.ReportUsageResponse]
 	scheduleExternalDeduction *connect.Client[v1.ScheduleExternalDeductionRequest, v1.ScheduleExternalDeductionResponse]
+	selectEnvironment         *connect.Client[v1.SelectEnvironmentRequest, v1.SelectEnvironmentResponse]
 }
 
 // ReportUsage calls account.v1.DeductionService.ReportUsage.
@@ -89,10 +100,16 @@ func (c *deductionServiceClient) ScheduleExternalDeduction(ctx context.Context, 
 	return c.scheduleExternalDeduction.CallUnary(ctx, req)
 }
 
+// SelectEnvironment calls account.v1.DeductionService.SelectEnvironment.
+func (c *deductionServiceClient) SelectEnvironment(ctx context.Context, req *connect.Request[v1.SelectEnvironmentRequest]) (*connect.Response[v1.SelectEnvironmentResponse], error) {
+	return c.selectEnvironment.CallUnary(ctx, req)
+}
+
 // DeductionServiceHandler is an implementation of the account.v1.DeductionService service.
 type DeductionServiceHandler interface {
 	ReportUsage(context.Context, *connect.Request[v1.ReportUsageRequest]) (*connect.Response[v1.ReportUsageResponse], error)
 	ScheduleExternalDeduction(context.Context, *connect.Request[v1.ScheduleExternalDeductionRequest]) (*connect.Response[v1.ScheduleExternalDeductionResponse], error)
+	SelectEnvironment(context.Context, *connect.Request[v1.SelectEnvironmentRequest]) (*connect.Response[v1.SelectEnvironmentResponse], error)
 }
 
 // NewDeductionServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -114,12 +131,20 @@ func NewDeductionServiceHandler(svc DeductionServiceHandler, opts ...connect.Han
 		connect.WithSchema(deductionServiceMethods.ByName("ScheduleExternalDeduction")),
 		connect.WithHandlerOptions(opts...),
 	)
+	deductionServiceSelectEnvironmentHandler := connect.NewUnaryHandler(
+		DeductionServiceSelectEnvironmentProcedure,
+		svc.SelectEnvironment,
+		connect.WithSchema(deductionServiceMethods.ByName("SelectEnvironment")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/account.v1.DeductionService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case DeductionServiceReportUsageProcedure:
 			deductionServiceReportUsageHandler.ServeHTTP(w, r)
 		case DeductionServiceScheduleExternalDeductionProcedure:
 			deductionServiceScheduleExternalDeductionHandler.ServeHTTP(w, r)
+		case DeductionServiceSelectEnvironmentProcedure:
+			deductionServiceSelectEnvironmentHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -135,4 +160,8 @@ func (UnimplementedDeductionServiceHandler) ReportUsage(context.Context, *connec
 
 func (UnimplementedDeductionServiceHandler) ScheduleExternalDeduction(context.Context, *connect.Request[v1.ScheduleExternalDeductionRequest]) (*connect.Response[v1.ScheduleExternalDeductionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("account.v1.DeductionService.ScheduleExternalDeduction is not implemented"))
+}
+
+func (UnimplementedDeductionServiceHandler) SelectEnvironment(context.Context, *connect.Request[v1.SelectEnvironmentRequest]) (*connect.Response[v1.SelectEnvironmentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("account.v1.DeductionService.SelectEnvironment is not implemented"))
 }

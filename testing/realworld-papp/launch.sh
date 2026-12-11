@@ -39,10 +39,11 @@ case ${image##*/} in
     exit 1
     ;;
 esac
-python3 - "$image" "$pod" <<'PY' > "$work/pod.json"
+python3 - "$image" "$pod" "${PAID_COMBINED_DEMO:-0}" <<'PY' > "$work/pod.json"
 import json,sys
 print(json.dumps({"apiVersion":"v1","kind":"Pod","metadata":{"name":sys.argv[2],"namespace":"puller-ns"},"spec":{
   "restartPolicy":"Never","containers":[{"name":"demo","image":sys.argv[1],"imagePullPolicy":"IfNotPresent",
+    "env":[{"name":"PAID_COMBINED_DEMO","value":sys.argv[3]}],
     "command":["bash","-euc","while [[ ! -f /tmp/papp-demo-start ]]; do sleep 1; done; if [[ -f /tmp/papp-demo-tls/cert.pem ]]; then export PAPP_DEMO_TLS_DIR=/tmp/papp-demo-tls; fi; exec bun testing/realworld-papp/demo.ts"],
     "volumeMounts":[{"name":"keys","mountPath":"/etc/dpop-keys","readOnly":True},{"name":"fixture","mountPath":"/etc/realworld-papp","readOnly":True}]}],
   "volumes":[{"name":"keys","secret":{"secretName":"e2e-dpop-keys"}},{"name":"fixture","configMap":{"name":"realworld-papp-fixture"}}]}}))
@@ -53,8 +54,8 @@ kubectl -n puller-ns wait --for=condition=Ready "pod/$pod" --timeout=120s
 # Reuse installed image dependencies, with the current checkout's source.
 tar --exclude=node_modules --exclude=.next --exclude=dist --exclude='*.lock' -cf "$work/source.tar" \
   applications/ipfs/src applications/papp-sdk/src applications/papp-gateway/src \
-  applications/user-server/src applications/cashier/src applications/router/src applications/client-auth/src \
-  examples/realworld-papp/frontend examples/realworld-papp/baseapp testing/realworld-papp testing/papp testing/shared proposer/app-packer
+  testing/fixtures applications/cashier/src applications/router/src applications/client-auth/src \
+  examples/echo-server examples/realworld-papp/frontend examples/realworld-papp/baseapp testing/realworld-papp testing/papp testing/shared proposer/app-packer
 kubectl -n puller-ns exec -i "$pod" -- tar -xf - -C /app < "$work/source.tar"
 if [[ -n ${PAPP_DEMO_TLS_DIR:-} ]]; then
   kubectl -n puller-ns exec "$pod" -- mkdir -m 700 /tmp/papp-demo-tls
@@ -92,7 +93,7 @@ PY
 kubectl -n puller-ns port-forward --address 127.0.0.1 "pod/$pod" 3002:3002 3003:3003 3004:3004 4000:4000 > "$work/forward.log" 2>&1 &
 papp_demo_forward_pid=$!
 python3 - "$work/demo.json" <<'PY'
-import json,socket,sys,time
+import json,socket,sys,time,urllib.parse
 for port in [3002,3003,3004,4000]:
   deadline=time.monotonic()+15
   while True:
@@ -102,8 +103,10 @@ for port in [3002,3003,3004,4000]:
       if time.monotonic()>deadline:raise
       time.sleep(.1)
 d=json.load(open(sys.argv[1]))
+user_server='https://localhost:3002'
+configured_url=d["url"]+'?'+urllib.parse.urlencode({'__paid_config':json.dumps({'server':user_server})})
 print('\nOpen the pApp in a separate Chrome/Chromium profile with the fixture certificate trusted:')
-print(f'chromium --user-data-dir=/tmp/paid-papp-browser --ignore-certificate-errors-spki-list={d["spki"]} "{d["url"]}"')
+print(f'chromium --user-data-dir=/tmp/paid-papp-browser --ignore-certificate-errors-spki-list={d["spki"]} "{configured_url}"')
 if d.get('caFile'):
   print(f'\nFirefox CA for this run: {d["caFile"]}')
   print(f'CA SHA-256: {d["caFingerprint"]}')
@@ -112,9 +115,9 @@ if d.get('caFile'):
   print('The default CA changes on every launch; import the file printed for the current run.')
 else:
   print('\nFirefox: trust the CA that issued your custom TLS certificate. Include ca.pem in PAPP_DEMO_TLS_DIR to export it here.')
-print(f'\npApp:       {d["url"]}')
+print(f'\npApp:       {configured_url}')
 print('User server: https://localhost:3002')
-print('\nOn first access, enter https://localhost:3002 on the PAID configuration page.')
+print('\nOpen the pApp URL printed for this run. It configures the local user server automatically.')
 print('Keep this terminal open. Ctrl-C stops the demo and removes its pod.')
 PY
 wait "$papp_demo_forward_pid"

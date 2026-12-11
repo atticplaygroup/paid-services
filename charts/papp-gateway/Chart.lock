@@ -1,0 +1,6 @@
+dependencies:
+- name: meter
+  repository: file://../meter
+  version: 0.1.0
+digest: sha256:7486b3b6f05d786a6bc736e63cc8a1146d53e42b43145377572b05896ca19923
+generated: "2026-12-07T13:53:10.520577951Z"

@@ -14,6 +14,9 @@ test("all release charts render versioned PAID images, including dependencies", 
   const directory = mkdtempSync(join(tmpdir(), "paid-release-render-"))
   const settings: Record<string, string> = {
     cashier: "",
+    "echo-server": "providerPrincipal=echo-provider",
+    "papp-gateway": "domain=paid.example.test",
+    "index-client": "signingSecret=signer,cashier.address=http://cashier:8080,cashier.principal=publisher",
     index: "env.mysqlDsn=user:password@tcp(mysql:3306)/routing,mysqlHttp.enabled=true,mysqlHttp.adminDsn=root:password@tcp(mysql:3306)/routing,mysqlHttp.access.tables.routing[0]=advertisements",
     meter: "",
     "mysql-proposer": "packer.ociAddress=registry.example:5000",
@@ -32,6 +35,12 @@ test("all release charts render versioned PAID images, including dependencies", 
       const paidImages = [...rendered.matchAll(/image:\s*["']?(ghcr\.io\/atticplaygroup\/[^\s"']+)/g)].map(match => match[1])
       expect(paidImages.length).toBeGreaterThan(0)
       for (const image of paidImages) expect(image).toMatch(/^ghcr\.io\/atticplaygroup\/paid-services\/[a-z0-9-]+:v0\.1\.123$/)
+      if (basename(chart) === "papp-gateway") {
+        const hosted = command([...args, "--set", "userServer.enabled=true,userServer.meterEnabled=true,userServer.origin=https://config.example.test:8443,userServer.oidcIssuer=https://idp.example.test,userServer.oidcClientId=demo,userServer.secretName=user-server,userServer.wsMaxSeconds=25,ingress.enabled=true,ingress.tlsSecret=gateway-tls,ingress.userServerTLSSecret=config-tls"])
+        expect(hosted).toContain('name: USER_SERVER_WS_MAX_SECONDS, value: "25"')
+        expect(hosted).toContain('host: "config.example.test"')
+        expect(hosted).not.toContain('host: "config.example.test:8443"')
+      }
       if (["index", "mysql-replica"].includes(basename(chart))) {
         expect(rendered).toContain('command: ["/mysql-http", "--provision"]')
         expect(rendered).toContain('command: ["/mysql-http"]')
@@ -45,6 +54,31 @@ test("all release charts render versioned PAID images, including dependencies", 
         expect(rendered).toContain("address: test-account")
         expect(rendered).toContain("address: test-authz-http")
         expect(rendered).toContain("address: test-deduction")
+      }
+      if (basename(chart) === "mysql-replica") {
+        const discovery = command([...args, "--set", "importer.ociAddress=,importer.discoveryConfigMap=oci-discovery,importer.discoveryCashierAddress=http://sync-proxy-internal:8081,importer.discoveryCashierPrincipal=replica"])
+        expect(discovery).toContain('configMap: { name: "oci-discovery" }')
+        expect(discovery).toContain("value: /etc/paid-discovery/config.json")
+        expect(discovery).toContain('value: "http://sync-proxy-internal:8081"')
+        expect(discovery).not.toContain("name: OCI_ADDRESS")
+      }
+      if (basename(chart) === "oci") {
+        const reader = command([...args, "--set", "env.backendMeterService=oci,env.readOnlyMode=true"])
+        expect(reader).toContain('paid.meter: { service: "oci" }')
+        expect(reader).toContain('path: "/.well-known/paid_provider_manifest.json"')
+        expect(reader).toMatch(/name: READ_ONLY_MODE\s+value: "true"/)
+        expect(reader).toMatch(/name: DISABLE_METERING\s+value: "false"/)
+        const converter = command([...args, "--set", "env.disableMetering=true,env.outproxyAddress=http://sync-proxy:8080,env.dpopPrivateKeySecret=converter-anchor-signer"])
+        expect(converter).toMatch(/name: DISABLE_METERING\s+value: "true"/)
+        expect(converter).toMatch(/name: OUTPROXY_ADDRESS\s+value: "http:\/\/sync-proxy:8080"/)
+        expect(converter).toContain('name: "converter-anchor-signer"')
+        expect(converter).not.toContain("name: DPOP_MASTER_SECRET")
+      }
+      if (basename(chart) === "outproxy-with-faucet") {
+        expect(rendered).toContain("name: proxy, port: 8080, targetPort: proxy")
+        const tlsOnly = command([...args, "--set", "serviceType=LoadBalancer,exposePlaintext=false,proxyTls.enabled=true,proxyTls.existingSecret=public-tls"])
+        expect(tlsOnly).toContain("name: proxy-tls, port: 8443, targetPort: proxy-tls")
+        expect(tlsOnly).not.toContain("name: proxy, port: 8080, targetPort: proxy")
       }
       if (basename(chart) === "kvstore") {
         // External storage references independently provisioned read-only

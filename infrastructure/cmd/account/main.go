@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"net/http"
 
 	"github.com/atticplaygroup/paid-services/infrastructure/internal/account"
 	"github.com/atticplaygroup/paid-services/infrastructure/pkg/connecthttp"
@@ -36,5 +37,6 @@ func main() {
 		Address: connecthttp.Address(conf.ListenAddress, conf.GrpcPort),
 		Handlers: append([]connecthttp.Handler{{Path: path, Handler: handler}},
 			connecthttp.ReflectHandlers(accountconnect.AccountServiceName)...),
+		ExtraHandlers: []connecthttp.Route{{Pattern: "GET " + account.PriceDiscoveryPath, Handler: http.HandlerFunc(server.PriceDiscovery)}},
 	})
 }

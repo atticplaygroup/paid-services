@@ -65,15 +65,20 @@ replay_batches() {
     if [[ -f "$batch/s3-prefix" ]]; then
       : "${S3_BUCKET:?}"
 
-      mkdir -p "$batch/download/delta"
+      mkdir -p "$batch/download/delta" "$OUTPUT_DIR/.files"
       # Download only this pending batch; preserve it if replay fails.
       while IFS=$'\t' read -r digest size filename object_key; do
         [[ "$filename" =~ ^delta/[^/]+\.[0-9]+$ ]] || { echo 'invalid binlog filename' >&2; return 1; }
+        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'invalid binlog digest' >&2; return 1; }
         local_file="$batch/download/$filename"
+        stored="$OUTPUT_DIR/.files/${digest#sha256:}"
         if [[ ! -f "$local_file" ]]; then
-          s3 cp "s3://$S3_BUCKET/$object_key" "$local_file.partial" --only-show-errors
-          [[ "$(sha256sum "$local_file.partial" | cut -d ' ' -f 1)" == "${digest#sha256:}" ]] || { echo 'S3 binlog digest mismatch' >&2; return 1; }
-          mv "$local_file.partial" "$local_file"
+          if [[ ! -f "$stored" ]]; then
+            s3 cp "s3://$S3_BUCKET/$object_key" "$local_file.partial" --only-show-errors
+            [[ "$(sha256sum "$local_file.partial" | cut -d ' ' -f 1)" == "${digest#sha256:}" ]] || { echo 'S3 binlog digest mismatch' >&2; return 1; }
+            mv "$local_file.partial" "$stored"
+          fi
+          ln "$stored" "$local_file"
         fi
       done < "$batch/layers.tsv"
       delta_dir="$batch/download/delta"

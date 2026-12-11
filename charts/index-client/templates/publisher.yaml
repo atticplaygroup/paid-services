@@ -1,0 +1,42 @@
+{{- $name := printf "%s-index-client" .Release.Name | trunc 52 | trimSuffix "-" -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  config.json: {{ .Values.publication | toJson | quote }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 660
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: index-client
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/index-client"]
+              env:
+                - { name: INDEX_CLIENT_CONFIG, value: /etc/publication/config.json }
+                - { name: INDEX_CLIENT_CERT_FILE, value: /etc/signing/tls.crt }
+                - { name: INDEX_CLIENT_KEY_FILE, value: /etc/signing/tls.key }
+                - { name: CASHIER_ADDRESS, value: {{ required "cashier.address is required" .Values.cashier.address | quote }} }
+                - { name: CASHIER_PRINCIPAL, value: {{ required "cashier.principal is required" .Values.cashier.principal | quote }} }
+              volumeMounts:
+                - { name: publication, mountPath: /etc/publication, readOnly: true }
+                - { name: signing, mountPath: /etc/signing, readOnly: true }
+          volumes:
+            - name: publication
+              configMap: { name: {{ $name }} }
+            - name: signing
+              secret: { secretName: {{ required "signingSecret is required" .Values.signingSecret | quote }} }

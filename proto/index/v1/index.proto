@@ -26,6 +26,10 @@ message ProviderScore {
   Functionality scoring_functionality = 1 [(buf.validate.field).required = true];
   double score = 2 [(buf.validate.field).double.finite = true];
 }
+message UnitPriceSchedule {
+  string service = 1 [(buf.validate.field).string = {min_len: 1, max_len: 2048}];
+  map<string, double> unit_prices = 2 [(buf.validate.field).map.max_pairs = 32];
+}
 message Provider {
   string origin = 1 [(buf.validate.field).string = {min_len: 1, max_len: 2048, uri: true}];
   exchange.v1.CoinType coin_type = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
@@ -38,6 +42,7 @@ message Provider {
   string principal = 8 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
   // Output only: index assessments, identified by their scoring functionality.
   repeated ProviderScore scores = 9;
+  repeated UnitPriceSchedule price_schedules = 10 [(buf.validate.field).repeated.max_items = 128];
 }
 message ProviderAdvertisement {
   Functionality functionality = 1 [(buf.validate.field).required = true];

@@ -22,6 +22,11 @@ spec:
           env:
             - { name: GRPC_PORT, value: {{ .Values.port | quote }} }
             - name: CASHIER_CONFIG
+              {{- if .Values.existingSecret }}
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.existingSecret | quote }}, key: config.json }
+              {{- else }}
               value: {{ toJson (dict "accounts" .Values.accounts "accountSalt" .Values.accountSalt "defaultChainDepositAmount" .Values.defaultChainDepositAmount "defaultProviderDepositAmount" .Values.defaultProviderDepositAmount "accountOriginOverrides" .Values.accountOriginOverrides "manifestOriginOverrides" .Values.manifestOriginOverrides) | quote }}
+              {{- end }}
           ports:
             - { name: http, containerPort: {{ .Values.port }} }

@@ -1,0 +1,29 @@
+fullnameOverride: provider
+backend:
+  enabled: false
+  serviceSuffix: -echo
+env:
+  backendMeterService: echo
+  exposeCreditBalance: true
+meter:
+  fullnameOverride: provider-meter
+  redis:
+    enabled: true
+  account:
+    faucetMode: true
+  authz:
+    allowZeroBalanceHTUs:
+      - /account.v1.AccountService/GetBalance
+      - /account.v1.AccountService/DepositOrCreateAccount
+      - /account.v1.AccountService/CreditBalance
+      - /__test/upgrades
+  deduction:
+    feedbackEnabled: true
+    feedbackTTLSeconds: 120
+  priceSeed:
+    entries:
+      - key: p:echo
+        fields:
+          METER_TYPE_DURATION_MS: '0'
+          METER_TYPE_INGRESS_BYTES: '0'
+          METER_TYPE_EGRESS_BYTES: '1'

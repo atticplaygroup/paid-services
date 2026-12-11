@@ -16,6 +16,7 @@ import (
 	pb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/exchange/v1"
 	testpostgres "github.com/atticplaygroup/paid-services/infrastructure/testing"
 	"github.com/block-vision/sui-go-sdk/signer"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/lib/pq"
 	migrate "github.com/rubenv/sql-migrate"
@@ -230,5 +231,63 @@ func TestDepositStoresSignedChallenge(t *testing.T) {
 	}
 	if storedTTLSeconds != 1 {
 		t.Fatalf("stored account lifetime=%g seconds want 1", storedTTLSeconds)
+	}
+}
+
+func TestDepositAndPurchaseAreScopedToVerifiedEnvironment(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	secret := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	wallet := signer.NewSigner(make([]byte, ed25519.SeedSize))
+	auth := exchange.Auth{Secret: secret, MessageAuthTimeout: time.Minute, Clock: fakeClock{now: now}}
+	storeInstance := setupExchangeStore(t)
+	client := func(amount int64) *fakePaymentClient {
+		return &fakePaymentClient{info: &exchange.DepositTransferInfo{TransferInfo: &exchange.TransferInfo{Amount: amount, Address: wallet.Address}, Epoch: 2}}
+	}
+	server := &Server{config: &exchange.Config{MaxExpirationExtension: 1000, TokenSigningPrivateKey: secret, TokenSigningKeyId: "key", TokenIssuer: "https://exchange.example", TokenTtl: time.Minute}, auth: auth, store: storeInstance, paymentClients: map[pb.CoinEnvironment]exchange.PaymentClient{
+		pb.CoinEnvironment_COIN_ENVIRONMENT_DEVNET:  client(100),
+		pb.CoinEnvironment_COIN_ENVIRONMENT_TESTNET: client(200),
+	}}
+	challenge, err := auth.GetChallenge(wallet.Address, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := wallet.SignPersonalMessageV1(string(challenge[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := middleware.WithSession(context.Background(), &middleware.Session{UserId: "buyer", RequestId: "request"})
+	deposit := func(env pb.CoinEnvironment, digest string) error {
+		_, err := server.Deposit(ctx, connect.NewRequest(&pb.DepositRequest{Ttl: durationpb.New(10 * time.Minute), CoinEnvironment: env, Proof: &pb.SuiDepositProof{ChainDigest: digest, StartTime: timestamppb.New(now), Challenge: challenge[:], Signature: signed.Signature}}))
+		return err
+	}
+	if err := deposit(pb.CoinEnvironment_COIN_ENVIRONMENT_DEVNET, "dev-digest"); err != nil {
+		t.Fatal(err)
+	}
+	if err := deposit(pb.CoinEnvironment_COIN_ENVIRONMENT_TESTNET, "test-digest"); err != nil {
+		t.Fatal(err)
+	}
+	if err := deposit(pb.CoinEnvironment_COIN_ENVIRONMENT_TESTNET, "dev-digest"); err == nil {
+		t.Fatal("replayed digest accepted")
+	}
+	response, err := server.BuyPoints(ctx, connect.NewRequest(&pb.BuyPointsRequest{Audience: "provider", Amount: 30, CoinType: pb.CoinType_COIN_TYPE_SUI, CoinEnvironment: pb.CoinEnvironment_COIN_ENVIRONMENT_DEVNET}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := &Token{}
+	_, err = jwt.ParseWithClaims(response.Msg.GetToken(), claims, func(*jwt.Token) (any, error) { return secret.Public(), nil })
+	if err != nil || claims.CoinEnvironment != pb.CoinEnvironment_COIN_ENVIRONMENT_DEVNET {
+		t.Fatalf("receipt claims=%v error=%v", claims, err)
+	}
+	for _, row := range []struct {
+		env  pb.CoinEnvironment
+		want int64
+	}{{pb.CoinEnvironment_COIN_ENVIRONMENT_DEVNET, 70}, {pb.CoinEnvironment_COIN_ENVIRONMENT_TESTNET, 200}} {
+		var got int64
+		if err := storeInstance.GetConn().QueryRow(ctx, "SELECT balance FROM accounts WHERE principal=$1 AND coin_type=1 AND coin_environment=$2", "buyer", row.env).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != row.want {
+			t.Fatalf("environment=%v balance=%d want %d", row.env, got, row.want)
+		}
 	}
 }

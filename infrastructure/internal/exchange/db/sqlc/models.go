@@ -9,17 +9,14 @@ import (
 )
 
 type Account struct {
-	AccountID  int64
-	Principal  string
-	Balance    int64
-	CreateTime pgtype.Timestamptz
-	ExpireTime pgtype.Timestamptz
-	Privilege  string
-}
-
-type ExtendAccountExpiryParams struct {
-	Ttl       pgtype.Interval
-	Principal string
+	AccountID       int64
+	Principal       string
+	Balance         int64
+	CreateTime      pgtype.Timestamptz
+	ExpireTime      pgtype.Timestamptz
+	Privilege       string
+	CoinType        int32
+	CoinEnvironment int32
 }
 
 type Deposit struct {
@@ -37,6 +34,7 @@ type ProcessingWithdrawal struct {
 	TotalPriorityFee       int64
 	WithdrawalStatus       string
 	CreateTime             pgtype.Timestamptz
+	CoinEnvironment        int32
 }
 
 type UsedExchangeToken struct {
@@ -52,4 +50,6 @@ type Withdrawal struct {
 	PriorityFee            int64
 	ProcessingWithdrawalID pgtype.Int8
 	CreateTime             pgtype.Timestamptz
+	CoinType               int32
+	CoinEnvironment        int32
 }

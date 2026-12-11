@@ -33,8 +33,31 @@ spec:
                 - name: MYSQL_PASSWORD
                   value: "{{ $.Values.mysql.rootPassword }}"
                 {{- else }}
+                {{- if $.Values.importer.discoveryConfigMap }}
+                - name: INDEX_CLIENT_CONFIG
+                  value: /etc/paid-discovery/config.json
+                - name: CASHIER_ADDRESS
+                  value: {{ required "importer.discoveryCashierAddress is required" $.Values.importer.discoveryCashierAddress | quote }}
+                - name: CASHIER_PRINCIPAL
+                  value: {{ required "importer.discoveryCashierPrincipal is required" $.Values.importer.discoveryCashierPrincipal | quote }}
+                {{- else }}
                 - name: OCI_ADDRESS
-                  value: "{{ required "mysql-replica.importer.ociAddress must be non-empty" $.Values.importer.ociAddress }}"
+                  value: {{ required "mysql-replica.importer.ociAddress must be non-empty" $.Values.importer.ociAddress | quote }}
+                {{- end }}
+                - name: OCI_PLAIN_HTTP
+                  value: {{ $.Values.importer.ociPlainHTTP | quote }}
+                {{- with $.Values.importer.outproxyAddress }}
+                - name: HTTP_PROXY
+                  value: {{ . | quote }}
+                - name: HTTPS_PROXY
+                  value: {{ . | quote }}
+                {{- end }}
+                - name: NO_PROXY
+                  value: {{ $.Values.importer.noProxy | quote }}
+                {{- if $.Values.importer.outproxyCaSecretName }}
+                - name: SSL_CERT_FILE
+                  value: /etc/paid-outproxy/ca.crt
+                {{- end }}
                 - name: MANIFEST_REPO
                   value: "{{ $.Values.importer.manifestRepo }}"
                 - name: APPLICATION
@@ -62,9 +85,29 @@ spec:
               volumeMounts:
                 - name: artifacts
                   mountPath: /var/lib/mysql-artifacts
+                {{- if and (eq $mode "sync") $.Values.importer.discoveryConfigMap }}
+                - name: discovery
+                  mountPath: /etc/paid-discovery
+                  readOnly: true
+                {{- end }}
+                {{- if and (eq $mode "sync") $.Values.importer.outproxyCaSecretName }}
+                - name: outproxy-ca
+                  mountPath: /etc/paid-outproxy
+                  readOnly: true
+                {{- end }}
           volumes:
             - name: artifacts
               persistentVolumeClaim:
                 claimName: mysql-replica-artifacts
+            {{- if and (eq $mode "sync") $.Values.importer.discoveryConfigMap }}
+            - name: discovery
+              configMap: { name: {{ $.Values.importer.discoveryConfigMap | quote }} }
+            {{- end }}
+            {{- if and (eq $mode "sync") $.Values.importer.outproxyCaSecretName }}
+            - name: outproxy-ca
+              secret:
+                secretName: {{ $.Values.importer.outproxyCaSecretName | quote }}
+                items: [{ key: ca.crt, path: ca.crt }]
+            {{- end }}
 
 {{- end }}

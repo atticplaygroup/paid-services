@@ -106,16 +106,21 @@ func (s *S3Store) Stat(ctx context.Context, keys ...string) ([]StatResult, error
 	for _, key := range keys {
 		statMeter.IncrGetCount()
 		if stat, err := s.Client.StatObject(ctx, s.Bucket, key, minio.StatObjectOptions{}); err == nil {
-			ttl, err := s.objectTTL(ctx, statMeter, key, stat)
+			expiry, err := s.objectExpiry(ctx, statMeter, key, stat)
 			if err != nil {
 				return nil, err
 			}
+			ttl := time.Duration(-1)
+			if !expiry.IsZero() {
+				ttl = time.Until(expiry)
+			}
 			ret = append(ret, StatResult{
-				Key:    key,
-				Name:   utils.FormatName(key),
-				Exists: true,
-				Size:   stat.Size,
-				Ttl:    ttl,
+				Key:       key,
+				Name:      utils.FormatName(key),
+				Exists:    true,
+				Size:      stat.Size,
+				Ttl:       ttl,
+				ExpiresAt: expiry,
 			})
 		} else {
 			response := minio.ToErrorResponse(err)
@@ -134,13 +139,13 @@ func (s *S3Store) Stat(ctx context.Context, keys ...string) ([]StatResult, error
 	return ret, nil
 }
 
-// objectTTL resolves remaining lifetime.
+// objectExpiry resolves the backend expiration timestamp.
 // Prefer x-amz-expiration (stat.Expiration). If absent, derive from the
 // retention tag + LastModified so "no header" is not confused with "no TTL".
-// Returns -1 only when neither source configures expiry.
-func (s *S3Store) objectTTL(ctx context.Context, usage *meterpkg.Meter, key string, stat minio.ObjectInfo) (time.Duration, error) {
+// A zero time means neither source configures expiry.
+func (s *S3Store) objectExpiry(ctx context.Context, usage *meterpkg.Meter, key string, stat minio.ObjectInfo) (time.Time, error) {
 	if !stat.Expiration.IsZero() {
-		return time.Until(stat.Expiration), nil
+		return stat.Expiration, nil
 	}
 
 	tagMap := stat.UserTags
@@ -149,25 +154,25 @@ func (s *S3Store) objectTTL(ctx context.Context, usage *meterpkg.Meter, key stri
 		tagSet, err := s.Client.GetObjectTagging(ctx, s.Bucket, key, minio.GetObjectTaggingOptions{})
 		if err != nil {
 			// Backend may omit tagging (e.g. some fakes); treat as no retention.
-			return -1, nil
+			return time.Time{}, nil
 		}
 		tagMap = tagSet.ToMap()
 	}
 	val, ok := tagMap[tagRetention]
 	if !ok {
-		return -1, nil
+		return time.Time{}, nil
 	}
 	days, err := strconv.Atoi(val)
 	if err != nil {
-		return 0, fmt.Errorf("%s parse retention days: %v", key, err)
+		return time.Time{}, fmt.Errorf("%s parse retention days: %v", key, err)
 	}
 	if days <= 0 {
-		return -1, nil
+		return time.Time{}, nil
 	}
 	if stat.LastModified.IsZero() {
-		return time.Duration(days) * 24 * time.Hour, nil
+		return time.Now().Add(time.Duration(days) * 24 * time.Hour), nil
 	}
-	return time.Until(stat.LastModified.Add(time.Duration(days) * 24 * time.Hour)), nil
+	return stat.LastModified.Add(time.Duration(days) * 24 * time.Hour), nil
 }
 
 func (s *S3Store) GetTtl(ctx context.Context, key string) (*time.Duration, error) {

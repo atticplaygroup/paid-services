@@ -25,3 +25,17 @@ test("outproxy preserves request bytes when Request.body is unavailable in Firef
     globalThis.Request = NativeRequest
   }
 })
+
+test("paid requests use the proxy without exposing a provider proof", async () => {
+  const paths: string[] = []
+  const remote = userConnection("https://user.test", { app: "app", proposer: "proposer", profile: "profile" }, (async (input, init) => {
+    paths.push(new URL(String(input)).pathname)
+    expect(init?.credentials).toBe("include")
+    const body = JSON.parse(String(init?.body))
+    expect(body.paid).toBe(true)
+    expect(body.headers).not.toContainEqual(["authorization", expect.anything()])
+    return new Response("ok")
+  }) as typeof fetch)
+  expect(await (await remote.authenticated("https://provider.test/value")).text()).toBe("ok")
+  expect(paths).toEqual(["/outproxy"])
+})

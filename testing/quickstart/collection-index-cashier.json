@@ -1,0 +1,16 @@
+{
+  "accountSalt": "quickstart-index-fixture-salt!",
+  "accounts": [{
+    "principal": "index-client",
+    "masterSecretMnemonic": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    "payments": [{
+      "paymentCoin": 1,
+      "paymentEnvironment": 2,
+      "mnemonic": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "autoFaucet": false
+    }]
+  }],
+  "accountOriginOverrides": {
+    "quickstart-index-envoy.quickstart-index.svc.cluster.local": "http://quickstart-index-envoy.quickstart-index.svc.cluster.local:8080"
+  }
+}

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"math"
 	"net/url"
 	"strconv"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"connectrpc.com/connect"
 	indexdb "github.com/atticplaygroup/paid-services/infrastructure/internal/index/db/sqlc"
 	"github.com/atticplaygroup/paid-services/infrastructure/pkg/middleware"
+	accountpb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/account/v1"
 	pb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/index/v1"
 	"github.com/atticplaygroup/paid-services/infrastructure/pkg/utils"
 	"github.com/lestrrat-go/jwx/v3/jwa"
@@ -48,6 +50,19 @@ func validateProvider(p *pb.Provider, now time.Time, depth int) error {
 	}
 	if p.Price < 0 || p.CoinType <= 0 || p.CoinEnvironment <= 0 {
 		return errors.New("invalid price or coin")
+	}
+	services := make(map[string]bool, len(p.PriceSchedules))
+	for _, schedule := range p.PriceSchedules {
+		if schedule == nil || schedule.Service == "" || len(schedule.Service) > 2048 || services[schedule.Service] || len(schedule.UnitPrices) == 0 || len(schedule.UnitPrices) > 32 {
+			return errors.New("invalid price schedule")
+		}
+		services[schedule.Service] = true
+		for name, price := range schedule.UnitPrices {
+			meterType, ok := accountpb.Usage_MeterType_value[name]
+			if !ok || meterType == 0 || price < 0 || math.IsNaN(price) || math.IsInf(price, 0) {
+				return errors.New("invalid unit price")
+			}
+		}
 	}
 	if !p.ExpireTime.AsTime().After(now) || p.ExpireTime.AsTime().After(now.Add(30*24*time.Hour)) || p.UpdateTime.AsTime().After(now.Add(time.Minute)) || p.UpdateTime.AsTime().IsZero() || p.UpdateTime.AsTime().After(p.ExpireTime.AsTime()) {
 		return errors.New("invalid provider timestamps (maximum expiry 30 days)")

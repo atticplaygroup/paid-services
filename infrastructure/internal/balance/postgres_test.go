@@ -42,7 +42,7 @@ func setupPostgresStore(t *testing.T) (*balance.PostgresStore, *pgxpool.Pool) {
 	if _, err := migrate.Exec(testDb, "postgres", migrations.Source{}, migrate.Up); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
-	if _, err := db.New(pool).DeleteAccountByPrincipal(context.Background(), "balance-store-test-principal"); err != nil {
+	if _, err := db.New(pool).DeleteAccountByPrincipal(context.Background(), db.DeleteAccountByPrincipalParams{Principal: "balance-store-test-principal"}); err != nil {
 		t.Fatalf("clean fixture: %v", err)
 	}
 
@@ -108,5 +108,32 @@ func TestPostgresStoreWithExchangeAccounts(t *testing.T) {
 	}
 	if balance.DefaultTTL <= time.Second {
 		t.Fatal("default account TTL should mirror the exchange account lifetime")
+	}
+}
+
+func TestSingleEnvironmentExchangeUsesConfiguredBalance(t *testing.T) {
+	ctx := context.Background()
+	store, _ := setupPostgresStore(t)
+	devnet, err := balance.DefaultExchangeEnvironment(store, balance.BackendExchangeDB, false, 1, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testnet, err := balance.ForEnvironment(store, 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := devnet.Increment(ctx, "buyer", 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testnet.Increment(ctx, "buyer", 200); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := devnet.Deduct(ctx, "buyer", 30); err != nil {
+		t.Fatal(err)
+	}
+	gotDev, devErr := devnet.Get(ctx, "buyer")
+	gotTest, testErr := testnet.Get(ctx, "buyer")
+	if devErr != nil || testErr != nil || gotDev != 70 || gotTest != 200 {
+		t.Fatalf("devnet=%d (%v), testnet=%d (%v)", gotDev, devErr, gotTest, testErr)
 	}
 }

@@ -2,6 +2,7 @@ import { fromJson, toJson } from "@bufbuild/protobuf"
 import { timestampDate } from "@bufbuild/protobuf/wkt"
 import { FunctionalitySchema, type Provider, type ProviderAdvertisement } from "./proto/gen/es/index/v1/index_pb.js"
 import { createIndexClient } from "./index-client.js"
+import { discoverServiceIndices } from "./discovery.ts"
 import { sameFunctionality } from "./types.js"
 import type { Fetch, Functionality } from "./types.js"
 import type { ProviderRanker } from "./provider-ranker.js"
@@ -16,6 +17,7 @@ export interface RouterConfig {
   fetch?: Fetch
   discoveryFetch?: Fetch
   timeoutMs?: number
+  recursiveDiscovery?: boolean
 }
 
 export interface RoutedFetchOptions extends RouterConfig {
@@ -43,7 +45,11 @@ export async function discover(config: RouterConfig, functionality: Functionalit
   requireRanker(config)
   if (!config.indices.length) throw new Error("no trusted indices configured")
   const fetcher = config.discoveryFetch ?? config.fetch ?? fetch
-  const results = await Promise.allSettled(config.indices.map(async origin => {
+  const indices = config.recursiveDiscovery ? await discoverServiceIndices({
+    indices: config.indices, fetch: fetcher, signal: AbortSignal.timeout(config.timeoutMs ?? 5000),
+  }) : config.indices
+  if (!indices.length) return []
+  const results = await Promise.allSettled(indices.map(async origin => {
     const response = await createIndexClient(origin, fetcher).searchProvider({
       functionality: fromJson(FunctionalitySchema, functionality),
       providerScorings: config.providerRanker.providerScorings.map(f => fromJson(FunctionalitySchema, f)),
@@ -51,6 +57,8 @@ export async function discover(config: RouterConfig, functionality: Functionalit
     }, { signal: AbortSignal.timeout(config.timeoutMs ?? 5000) })
     return response.providerAdvertisements
   }))
+  const sessionFailure = results.find(result => result.status === "rejected" && (result.reason?.code === "SIGN_IN_REQUIRED" || result.reason?.code === "APPROVAL_REQUIRED"))
+  if (sessionFailure?.status === "rejected") throw sessionFailure.reason
   if (results.every(r => r.status === "rejected")) throw new Error("all trusted indices failed")
   const candidates: Provider[] = []
   for (const result of results) if (result.status === "fulfilled") {
@@ -131,7 +139,9 @@ export function createRoutedFetch(options: RoutedFetchOptions): RoutedFetch {
         })
         if (response.status < 500 || !retry) return response
         await response.body?.cancel()
-      } catch (error) { if (original.signal.aborted || !retry) throw error }
+      } catch (error) {
+        if (original.signal.aborted || !retry || (error as any)?.code === "SIGN_IN_REQUIRED" || (error as any)?.code === "APPROVAL_REQUIRED") throw error
+      }
     }
     if (!attempts) return new Response("no matching provider", { status: 404 })
     throw new Error("routing attempts exhausted")
@@ -142,3 +152,6 @@ export function createRoutedFetch(options: RoutedFetchOptions): RoutedFetch {
 export { fromJson, toJson, toJsonString } from "@bufbuild/protobuf"
 export { Code } from "@connectrpc/connect"
 export { ProviderAdvertisementSchema, SignedAdvertisementSchema, SearchProviderRequestSchema, SearchProviderResponseSchema } from "./proto/gen/es/index/v1/index_pb.js"
+
+export { behaviorID, discoveryBehaviors, discoveryVersion, discoverCollectionProviders, discoverProviderIndices } from "./discovery.ts"
+export type { CollectionProvider, DiscoveryOptions } from "./discovery.ts"

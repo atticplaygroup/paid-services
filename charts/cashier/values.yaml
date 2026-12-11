@@ -6,6 +6,7 @@ image:
 fullnameOverride: ""
 port: 8080
 accounts: []
+existingSecret: "" # optional config.json key containing the Cashier configuration
 accountSalt: cashier-account-salt
 defaultChainDepositAmount: "100000000"
 defaultProviderDepositAmount: 100000

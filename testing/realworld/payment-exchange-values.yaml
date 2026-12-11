@@ -4,7 +4,7 @@ walletMnemonic: test test test test test test test test test test test junk
 suiNetwork: devnet
 tokenSigningSeed: '0x0000000000000000000000000000000000000000000000000000000000000001'
 tokenIssuer: https://exchange.realworld.test
-tokenCoinEnvironment: 2
+tokenCoinEnvironment: 3
 env:
   accountDomains: [account.realworld-exchange-envoy, account.realworld-exchange-envoy.realworld-payments.svc.cluster.local]
 meter:
@@ -12,7 +12,7 @@ meter:
   exchangeDatabaseURL: postgres://postgres:realworld-test@realworld-postgres:5432/paid?sslmode=disable
   account:
     faucetMode: false
-    validCoinEnvironment: 2
+    validCoinEnvironment: 3
   authz:
     allowZeroBalanceHTUs:
       - /account.v1.AccountService/GetBalance
@@ -24,3 +24,4 @@ meter:
 
 cors:
   allowOrigins: ["http://localhost:3001", "http://127.0.0.1:3001"]
+messageAuthTimeout: 60s

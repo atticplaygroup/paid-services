@@ -20,9 +20,9 @@ export async function packFiles(files: Record<string, Uint8Array>) {
   }
   return { root, blocks }
 }
-export async function publishBlocks(blocks: Map<string, Uint8Array>, storage: string, paid: typeof fetch) {
+export async function publishBlocks(blocks: Map<string, Uint8Array>, storage: string, paid: typeof fetch, retentionSeconds = 2_592_000) {
   for (const [key, value] of blocks) {
-    const response = await paid(storage + "/kvstore.v1.MeteredStorageService/CreateCASValue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ storageBackend: "STORAGE_BACKEND_BLOB_STORAGE", codec: CID.parse(key).code === 0x55 ? "CODEC_RAW" : "CODEC_DAG_PB", key, ttl: "2592000s", value: Buffer.from(value).toString("base64") }) })
+    const response = await paid(storage + "/kvstore.v1.MeteredStorageService/CreateCASValue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ storageBackend: "STORAGE_BACKEND_BLOB_STORAGE", codec: CID.parse(key).code === 0x55 ? "CODEC_RAW" : "CODEC_DAG_PB", key, ttl: `${retentionSeconds}s`, value: Buffer.from(value).toString("base64") }) })
     if (!response.ok) throw new Error(`publish ${key}: ${response.status} ${await response.text()}`)
   }
 }

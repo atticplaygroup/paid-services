@@ -12,6 +12,7 @@ spec:
           image: local/realworld-papp:dev
           env:
             - {name: PAPP_BROWSER, value: chrome}
+            - {name: PAPP_DEPLOYED_GATEWAY, value: '__PAPP_DEPLOYED_GATEWAY__'}
             - {name: DATABASE_URL, value: 'mysql://root:root@mysql-proposer.pusher-ns.svc.cluster.local:3306/realworld'}
           command: [bun, test, --timeout, "3600000", testing/realworld-papp/e2e-realworld-papp.test.ts, testing/realworld-papp/upstream-pagination.test.ts]
           volumeMounts:

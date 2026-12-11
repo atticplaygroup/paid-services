@@ -86,7 +86,7 @@ rm "$KUBECONFIG"
 
 ## Host the public demo
 
-Follow the chart's [custom-values instructions](../../testing/quickstart/chart/README.md#custom-values) for image references, identities, signed provider manifest, issuer/JWKS trust, cashier origins, and managed TLS Secrets. Proxy-party values are nested under `proxy`; it can also be installed separately using [outproxy-with-faucet](../../charts/outproxy-with-faucet/README.md). Keep payment coin/environment consistent across cashier, manifest, exchange, and provider (SUI devnet is `1`/`2`).
+Follow the chart's [custom-values instructions](../../testing/quickstart/chart/README.md#custom-values) for image references, identities, signed provider manifest, issuer/JWKS trust, cashier origins, and managed TLS Secrets. Proxy-party values are nested under `proxy`; it can also be installed separately using [outproxy-with-faucet](../../charts/outproxy-with-faucet/README.md). Keep the network consistent across cashier, manifest, exchange, and provider: SUI devnet is `CoinType=1`, `CoinEnvironment=3`, and `PaymentEnvironment=2`.
 
 Expose proxy and provider at the public endpoints, configure DNS, and distribute the proxy's CA at `https://outproxy.paid-services.com/ca.crt` using publicly trusted HTTPS. That public certificate download endpoint is an operator responsibility. Replace the placeholder domain TODO in the reader guide only after verifying both public commands. The generated proxy CA is a demo trust anchor; trusting it enables TLS interception as explained in the quickstart.
 

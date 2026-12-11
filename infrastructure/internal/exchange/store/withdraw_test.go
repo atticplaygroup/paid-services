@@ -15,6 +15,39 @@ import (
 )
 
 var _ = Describe("Record withdrawal and set at waiting status", Label("db"), func() {
+	It("withdraws and batches only the selected environment", func() {
+		RefreshDb(StoreTestDb, Migrations)
+		ctx := context.Background()
+		s := *StoreInstance
+		for _, env := range []int32{2, 3} {
+			_, err := s.UpsertAccountTx(ctx, &store.UpsertAccountTxParams{
+				Digest:              fmt.Sprintf("environment-%d", env),
+				UpsertAccountParams: db.UpsertAccountParams{Principal: "buyer", CoinType: 1, CoinEnvironment: env, Balance: 100, Privilege: "user", Ttl: pgtype.Interval{Microseconds: 3600000000, Valid: true}},
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		withdrawal, err := s.WithdrawTx(ctx, store.WithdrawTxParams{WithdrawAll: true, StartWithdrawalParams: db.StartWithdrawalParams{Principal: "buyer", CoinType: 1, CoinEnvironment: 3, WithdrawAddress: []byte("devnet-address"), PriorityFee: 10}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(withdrawal.Amount).To(Equal(int64(90)))
+		Expect(withdrawal.CoinEnvironment).To(Equal(int32(3)))
+		dev, err := s.QueryBalance(ctx, db.QueryBalanceParams{Principal: "buyer", CoinType: 1, CoinEnvironment: 3})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dev.Balance).To(BeZero())
+		test, err := s.QueryBalance(ctx, db.QueryBalanceParams{Principal: "buyer", CoinType: 1, CoinEnvironment: 2})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(test.Balance).To(Equal(int64(100)))
+		tx, err := s.GetConn().Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = tx.Rollback(ctx) }()
+		testCandidates, err := s.WithTx(tx).SelectCandidateWithdrawals(ctx, db.SelectCandidateWithdrawalsParams{RetrieveCount: 10, CoinEnvironment: 2})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(testCandidates).To(BeEmpty())
+		devCandidates, err := s.WithTx(tx).SelectCandidateWithdrawals(ctx, db.SelectCandidateWithdrawalsParams{RetrieveCount: 10, CoinEnvironment: 3})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(devCandidates).To(HaveLen(1))
+		Expect(devCandidates[0].WithdrawalID).To(Equal(withdrawal.WithdrawalID))
+	})
+
 	Context("with positive deposit", Ordered, func() {
 		var withdrawalId *int64
 		var processingWithdrawId *int64
@@ -66,14 +99,14 @@ var _ = Describe("Record withdrawal and set at waiting status", Label("db"), fun
 		When("user withdraws with proper amount", func() {
 			It("should record the withdrawal in waiting status", func() {
 				chainAddress := "0xe789fb3f9e6e0736b648f3f33ff60bc0e4583583b2142cb2665bcc520635aac0"
-				accountBefore, err := s.QueryBalance(ctx, account.Principal)
+				accountBefore, err := s.QueryBalance(ctx, db.QueryBalanceParams{Principal: account.Principal})
 				balanceBefore := accountBefore.Balance
 				Expect(err).To(BeNil())
 
 				withdrawalId, err = withdrawToAddress(chainAddress)
 				Expect(err).To(BeNil())
 
-				accountAfter, err := s.QueryBalance(ctx, account.Principal)
+				accountAfter, err := s.QueryBalance(ctx, db.QueryBalanceParams{Principal: account.Principal})
 				balanceAfter := accountAfter.Balance
 				Expect(err).To(BeNil())
 				Expect(balanceBefore - balanceAfter).To(BeEquivalentTo(600_000))
@@ -119,7 +152,7 @@ var _ = Describe("Record withdrawal and set at waiting status", Label("db"), fun
 				})
 				Expect(err).To(BeNil())
 
-				account, err := s.QueryBalance(ctx, account.Principal)
+				account, err := s.QueryBalance(ctx, db.QueryBalanceParams{Principal: account.Principal})
 				Expect(err).To(BeNil())
 				Expect(account.Balance).To(BeEquivalentTo(1_000_000))
 			})
@@ -167,7 +200,7 @@ var _ = Describe("Record withdrawal and set at waiting status", Label("db"), fun
 				})
 				Expect(err).To(MatchError(ContainSubstring("no rows in result set")))
 
-				account, err := s.QueryBalance(ctx, account.Principal)
+				account, err := s.QueryBalance(ctx, db.QueryBalanceParams{Principal: account.Principal})
 				Expect(err).To(BeNil())
 				Expect(account.Balance).To(BeEquivalentTo(400_000))
 			})
@@ -262,7 +295,7 @@ var _ = Describe("Batch withdrawal for multiple sellers", Label("db"), func() {
 		for index, seller := range sellers {
 			Expect(processed[index].WithdrawalID).To(Equal(withdrawalIds[index]))
 			Expect(processed[index].AccountID).To(Equal(seller.AccountID))
-			balance, err := s.QueryBalance(ctx, seller.Principal)
+			balance, err := s.QueryBalance(ctx, db.QueryBalanceParams{Principal: seller.Principal})
 			Expect(err).To(BeNil())
 			Expect(balance.Balance).To(Equal(int64(depositAmount - withdrawalAmount - priorityFee)))
 		}
@@ -305,7 +338,7 @@ var _ = Describe("Withdrawal priority and retention lifecycle", Label("db"), fun
 				},
 			})
 			Expect(err).NotTo(HaveOccurred())
-			balance, err := s.QueryBalance(ctx, principal)
+			balance, err := s.QueryBalance(ctx, db.QueryBalanceParams{Principal: principal})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(balance.Balance).To(Equal(10_000_000 - fee))
 		}
@@ -329,7 +362,7 @@ var _ = Describe("Withdrawal priority and retention lifecycle", Label("db"), fun
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { _ = tx.Rollback(ctx) }()
 		qtx := s.WithTx(tx)
-		candidates, err := qtx.SelectCandidateWithdrawals(ctx, 2)
+		candidates, err := qtx.SelectCandidateWithdrawals(ctx, db.SelectCandidateWithdrawalsParams{RetrieveCount: 2})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(candidates).To(HaveLen(2))
 		Expect(candidates[0].WithdrawalID).To(Equal(withdrawals[0].WithdrawalID))

@@ -1,0 +1,50 @@
+image:
+  repository: ghcr.io/atticplaygroup/paid-services/papp-gateway
+  tag: ""
+  pullPolicy: IfNotPresent
+domain: ""
+userServer:
+  enabled: false
+  origin: ""
+  oidcIssuer: ""
+  oidcClientId: ""
+  secretName: ""
+  mysqlAllowPublicKeyRetrieval: false
+  allowDebugToken: false
+  # Feature 14 demo only. Feature 16 will provide the faucet flow for users.
+  demoStarterCredit: "0"
+  wsMaxSeconds: 10
+  cashierSecret: ""
+  meterEnabled: false
+  config:
+    indices: []
+    providerScorings: []
+    dailyBudget: "100000"
+  meterDisabled: false
+  meterAccountUrl: ""
+  meterDeductionUrl: ""
+  mining: null # audience and devnet/testnet faucetUrl, rpcUrl, exchangeUrl, depositAmount, buyAmount, threshold
+  envoyImage: envoyproxy/envoy:v1.33.0
+meter:
+  redis:
+    enabled: true
+    storageSize: 1Gi
+  deduction:
+    feedbackEnabled: true
+  priceSeed:
+    entries:
+      - key: 'p:3:3'
+        fields: { METER_TYPE_GET: '1', METER_TYPE_DURATION_MS: '1', METER_TYPE_INGRESS_BYTES: '1', METER_TYPE_EGRESS_BYTES: '1' }
+suins:
+  domain: ""
+  network: testnet
+  rpcURL: ""
+  indices: []
+  cashierAddress: ""
+  cashierPrincipal: ""
+ingress:
+  enabled: false
+  className: ""
+  tlsSecret: ""
+  suinsTLSSecret: ""
+  userServerTLSSecret: ""

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: index-client
+description: Publish PAID discovery advertisements through a local Cashier.
+type: application
+version: 0.1.0
+appVersion: "dev"

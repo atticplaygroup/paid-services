@@ -29,7 +29,7 @@ test("browser funds the exchange from an empty wallet, redeems points, and reads
   const config = await Bun.file(process.env.REALWORLD_CONFIG_FILE!).json()
   const signer = await keyFromFile("oci-provider")
   for (const [name, origin] of [["sql", "http://sql.localhost:18183"], ["objects", "http://objects.localhost:18185"]] as const) {
-    const ad = await signAdvertisement(signer, {functionality:config[name],providers:[{origin,principal:await principal(signer),coinType:1,coinEnvironment:2,price:1,updateTime:new Date().toISOString(),expireTime:new Date(Date.now()+3600000).toISOString()}]})
+    const ad = await signAdvertisement(signer, {functionality:config[name],providers:[{origin,principal:await principal(signer),coinType:1,coinEnvironment:3,price:1,updateTime:new Date().toISOString(),expireTime:new Date(Date.now()+3600000).toISOString()}]})
     await createIndexClient("http://localhost:18184",createAuthenticatedFetch(signer)).advertise({advertisement:fromJson(ProviderAdvertisementSchema,ad)})
   }
   config.indices = ["http://index.localhost:18184"]

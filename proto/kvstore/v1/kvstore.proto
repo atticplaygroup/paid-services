@@ -72,9 +72,22 @@ service MeteredStorageService {
   rpc ProlongValue(ProlongValueRequest) returns (ProlongValueResponse) {
   }
 
+  rpc RetainDAG(RetainDAGRequest) returns (RetainDAGResponse) {
+  }
+
   rpc Ping(PingRequest) returns (PingResponse) {
   }
 
+}
+
+message RetainDAGRequest {
+  string root_cid = 1 [(buf.validate.field).string.min_len = 1];
+  google.protobuf.Duration minimum_retention = 2 [(buf.validate.field).required = true];
+  StorageBackend storage_backend = 3 [(buf.validate.field).enum.const = 3];
+}
+
+message RetainDAGResponse {
+  string receipt = 1;
 }
 
 

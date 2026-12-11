@@ -31,10 +31,10 @@ WORKDIR /app/applications/papp-gateway
 COPY applications/papp-gateway/package.json applications/papp-gateway/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY applications/papp-gateway/src ./src
-WORKDIR /app/applications/user-server
-COPY applications/user-server/package.json applications/user-server/bun.lock ./
+WORKDIR /app/examples/echo-server
+COPY examples/echo-server/package.json examples/echo-server/bun.lock ./
 RUN bun install --frozen-lockfile
-COPY applications/user-server/src ./src
+COPY examples/echo-server ./
 WORKDIR /app/examples/realworld-papp/frontend
 COPY examples/realworld-papp/baseapp ./../baseapp
 COPY examples/realworld-papp/frontend/package.json examples/realworld-papp/frontend/bun.lock ./
@@ -55,6 +55,7 @@ COPY testing/quickstart/chart/files/prepare-values.mjs ./testing/quickstart/char
 COPY testing/papp/package.json testing/papp/bun.lock ./testing/papp/
 RUN cd testing/papp && bun install --frozen-lockfile
 COPY testing/papp/gateway-fixture.ts testing/papp/kubo.ts testing/papp/browsers.ts ./testing/papp/
+COPY testing/fixtures ./testing/fixtures
 COPY testing/shared ./testing/shared
 COPY testing/realworld-papp ./testing/realworld-papp
 COPY --from=ipfs/kubo:v0.38.2 /usr/local/bin/ipfs /usr/local/bin/ipfs

@@ -4,7 +4,8 @@ import { defaultPrefix, images, validatePrefix, validateVersion } from "./images
 
 const root = resolve(import.meta.dir, "../..")
 export const chartImages: Record<string, string> = {
-  "user-server": "user-server", cashier: "cashier", exchange: "infrastructure", kvstore: "infrastructure", meter: "infrastructure", index: "infrastructure",
+  cashier: "cashier", exchange: "infrastructure", kvstore: "infrastructure", meter: "infrastructure", index: "infrastructure",
+  "index-client": "infrastructure", "echo-server": "echo-server", "papp-gateway": "papp-gateway",
   "mysql-proposer": "mysql-tools", "mysql-replica": "mysql-tools", oci: "oci",
 }
 const chartNames = [...Object.keys(chartImages), "outproxy-with-faucet", "mysql-http"]

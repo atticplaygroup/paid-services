@@ -89,7 +89,13 @@ func (g *gateway) execute(parent context.Context, statement string, parameters .
 	killed := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() { defer close(killed); g.kill(id) })
 	defer func() {
-		if !stop() {
+		if stop() {
+			// QueryContext can return on cancellation before the callback starts.
+			// Stopping it then must not leave the query running on MySQL.
+			if ctx.Err() != nil {
+				g.kill(id)
+			}
+		} else {
 			<-killed
 		}
 	}()

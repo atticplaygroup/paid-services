@@ -1,0 +1,11 @@
+apiVersion: v2
+name: papp-gateway
+description: Public bootstrap gateway for content-addressed pApps
+type: application
+version: 0.1.0
+appVersion: "main"
+dependencies:
+  - name: meter
+    version: 0.1.0
+    repository: "file://../meter"
+    condition: userServer.meterEnabled

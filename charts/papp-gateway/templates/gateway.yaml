@@ -1,0 +1,133 @@
+{{- $domain := required "domain is required" .Values.domain -}}
+{{- $configHost := printf "config.%s" $domain -}}
+{{- if hasPrefix "paid." $domain -}}
+{{- $configHost = printf "config.%s" (trimPrefix "paid." $domain) -}}
+{{- end -}}
+{{- if and .Values.userServer.enabled (not .Values.userServer.meterDisabled) (not .Values.userServer.meterEnabled) (or (not .Values.userServer.meterAccountUrl) (not .Values.userServer.meterDeductionUrl)) -}}
+{{- fail "enable userServer.meterEnabled, configure both meter URLs, or explicitly disable metering" -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: {{ .Release.Name }} }
+  template:
+    metadata:
+      labels: { app: {{ .Release.Name }} }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: papp-gateway
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - { name: PORT, value: "3003" }
+            - { name: PAPP_GATEWAY, value: {{ $domain | quote }} }
+            {{- if .Values.userServer.enabled }}
+            - { name: USER_SERVER_ORIGIN, value: {{ required "userServer.origin is required" .Values.userServer.origin | quote }} }
+            - { name: USER_SERVER_OIDC_ISSUER, value: {{ required "userServer.oidcIssuer is required" .Values.userServer.oidcIssuer | quote }} }
+            - { name: USER_SERVER_OIDC_CLIENT_ID, value: {{ required "userServer.oidcClientId is required" .Values.userServer.oidcClientId | quote }} }
+            - { name: USER_SERVER_CONFIG, value: {{ .Values.userServer.config | toJson | quote }} }
+            - { name: USER_SERVER_MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL, value: {{ .Values.userServer.mysqlAllowPublicKeyRetrieval | quote }} }
+            - { name: USER_SERVER_METER_DISABLED, value: {{ .Values.userServer.meterDisabled | quote }} }
+            - { name: USER_SERVER_DEMO_STARTER_CREDIT, value: {{ .Values.userServer.demoStarterCredit | quote }} }
+            - { name: USER_SERVER_ALLOW_DEBUG_TOKEN, value: {{ .Values.userServer.allowDebugToken | quote }} }
+            - { name: USER_SERVER_WS_MAX_SECONDS, value: {{ .Values.userServer.wsMaxSeconds | quote }} }
+            - { name: METER_ACCOUNT_URL, value: {{ .Values.userServer.meterAccountUrl | default (printf "http://%s-account:8080" .Release.Name) | quote }} }
+            - { name: METER_DEDUCTION_URL, value: {{ .Values.userServer.meterDeductionUrl | default (printf "http://%s-deduction:9193" .Release.Name) | quote }} }
+            - { name: USER_SERVER_MULTI_ENVIRONMENT, value: {{ .Values.meter.multiEnvironment | default false | quote }} }
+            {{- with .Values.userServer.mining }}
+            - { name: USER_SERVER_MINING_CONFIG, value: {{ . | toJson | quote }} }
+            {{- end }}
+            - name: USER_SERVER_MYSQL_URL
+              valueFrom: { secretKeyRef: { name: {{ required "userServer.secretName is required" .Values.userServer.secretName | quote }}, key: mysql-url } }
+            - name: USER_SERVER_SESSION_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .Values.userServer.secretName | quote }}, key: session-secret } }
+            - name: USER_SERVER_OIDC_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .Values.userServer.secretName | quote }}, key: oidc-client-secret, optional: true } }
+            {{- if .Values.userServer.cashierSecret }}
+            - name: CASHIER_CONFIG
+              valueFrom: { secretKeyRef: { name: {{ .Values.userServer.cashierSecret | quote }}, key: config.json } }
+            {{- end }}
+            {{- end }}
+            {{- if .Values.suins.domain }}
+            - { name: PAPP_SUINS_DOMAIN, value: {{ .Values.suins.domain | quote }} }
+            - { name: PAPP_SUINS_NETWORK, value: {{ .Values.suins.network | quote }} }
+            - { name: PAPP_SUINS_INDICES, value: {{ .Values.suins.indices | toJson | quote }} }
+            - { name: PAPP_SUINS_CASHIER_ADDRESS, value: {{ required "suins.cashierAddress is required" .Values.suins.cashierAddress | quote }} }
+            - { name: PAPP_SUINS_CASHIER_PRINCIPAL, value: {{ required "suins.cashierPrincipal is required" .Values.suins.cashierPrincipal | quote }} }
+            {{- with .Values.suins.rpcURL }}
+            - { name: PAPP_SUINS_RPC_URL, value: {{ . | quote }} }
+            {{- end }}
+            {{- end }}
+          ports:
+            - { name: http, containerPort: 3003 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+        {{- if .Values.userServer.enabled }}
+        - name: envoy
+          image: {{ .Values.userServer.envoyImage | quote }}
+          args: ["-c", "/etc/envoy/envoy.yaml"]
+          ports:
+            - { name: envoy, containerPort: 8080 }
+          volumeMounts:
+            - { name: envoy-config, mountPath: /etc/envoy }
+      volumes:
+        - name: envoy-config
+          configMap: { name: {{ .Release.Name }}-envoy }
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  selector: { app: {{ .Release.Name }} }
+  ports:
+    - { name: http, port: 3003, targetPort: {{ if .Values.userServer.enabled }}envoy{{ else }}http{{ end }} }
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  tls:
+    - secretName: {{ required "ingress.tlsSecret is required" .Values.ingress.tlsSecret | quote }}
+      hosts: [{{ $domain | quote }}, {{ printf "*.%s" $domain | quote }}{{ if not .Values.userServer.enabled }}, {{ $configHost | quote }}{{ end }}]
+    {{- if .Values.userServer.enabled }}
+    - secretName: {{ required "ingress.userServerTLSSecret is required" .Values.ingress.userServerTLSSecret | quote }}
+      hosts: [{{ get (urlParse .Values.userServer.origin) "hostname" | quote }}]
+    {{- end }}
+    {{- if .Values.suins.domain }}
+    - secretName: {{ required "ingress.suinsTLSSecret is required" .Values.ingress.suinsTLSSecret | quote }}
+      hosts: [{{ printf "*.%s" .Values.suins.domain | quote }}]
+    {{- end }}
+  rules:
+    {{- $hosts := list $domain (printf "*.%s" $domain) }}
+    {{- if .Values.userServer.enabled }}
+    {{- $hosts = append $hosts (get (urlParse .Values.userServer.origin) "hostname") }}
+    {{- else }}
+    {{- $hosts = append $hosts $configHost }}
+    {{- end }}
+    {{- if .Values.suins.domain }}
+    {{- $hosts = append $hosts (printf "*.%s" .Values.suins.domain) }}
+    {{- end }}
+    {{- range $hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $.Release.Name }}
+                port: { number: 3003 }
+    {{- end }}
+{{- end }}

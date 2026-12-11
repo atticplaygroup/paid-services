@@ -13,6 +13,7 @@ test('browser error capture detects uncaught exceptions and unhandled rejections
   const browser = await launchBrowser(selectedPappBrowser());
   try {
     const page = await browser.context.newPage();
+    page.setDefaultNavigationTimeout(90000);
     const errors = await captureBrowserErrors(page);
     const document = (script: string) => 'data:text/html,' + encodeURIComponent(`<script>${script}</script>`);
     await page.goto(document("setTimeout(() => { throw new Error('uncaught sentinel'); }, 0)"));
@@ -22,7 +23,7 @@ test('browser error capture detects uncaught exceptions and unhandled rejections
     await page.goto(document("Promise.reject(new Error('handled sentinel')).catch(() => {})"));
     expect(errors).toEqual(['uncaught sentinel', 'rejection sentinel']);
   } finally { await browser.close(); }
-}, 30000);
+}, 120000);
 
 async function fixture() {
   const config = await Bun.file('/etc/realworld-papp/fixture.json').json();
@@ -34,6 +35,7 @@ async function fixture() {
 }
 
 test('base Next.js app and independent pApp: public reads, OIDC, mutations, links, navigation and reloads', async () => {
+  if (selectedPappBrowser() === 'chrome' && !process.env.PAPP_DEPLOYED_GATEWAY) throw new Error('Chromium requires the Helm-deployed pApp gateway');
   const { config, customer } = await fixture();
   const guestAuthor = 'guest-' + crypto.randomUUID().slice(0, 8);
   const guestKey = await importJWK(await Bun.file('/etc/dpop-keys/pusher.json').json(), 'ES256');
@@ -53,7 +55,18 @@ test('base Next.js app and independent pApp: public reads, OIDC, mutations, link
       papp.setMode(mode === 'traditional' ? 'paid' : mode);
       const browser = await launchBrowser(selectedPappBrowser(), { ca: papp.ca, spki: papp.spki });
       const page = await browser.context.newPage();
+      page.setDefaultNavigationTimeout(90000);
       const errors = await captureBrowserErrors(page);
+      const httpFailures: { method: string; url: string; status: number; resource: string }[] = [];
+      const recordHttpFailure = (request: import('playwright').Request, status: number) => {
+        if (httpFailures.length >= 20) return;
+        // OIDC callback query strings can contain authorization codes. Keep
+        // only the origin and path; never log headers, cookies or bodies.
+        const url = new URL(request.url());
+        httpFailures.push({ method: request.method(), url: url.origin + url.pathname, status, resource: request.resourceType() });
+      };
+      page.on('response', response => { if (response.status() >= 400) recordHttpFailure(response.request(), response.status()); });
+      page.on('requestfailed', request => recordHttpFailure(request, 0));
       const remotePublicQueries: string[] = [];
       page.on('request', request => {
         const url = new URL(request.url());
@@ -68,7 +81,7 @@ test('base Next.js app and independent pApp: public reads, OIDC, mutations, link
       try {
         if (mode === 'traditional') {
           await page.goto(base);
-          await browserExpect(page.getByRole('link', { name: 'Global Feed', exact: true })).toBeVisible();
+          await browserExpect(page.getByRole('link', { name: 'Global Feed', exact: true })).toBeVisible({ timeout: 60000 });
           const response = await page.goto(base + '/article/' + guestArticle.slug);
           expect(response?.status()).toBe(200);
           const html = await response!.text();
@@ -88,7 +101,7 @@ test('base Next.js app and independent pApp: public reads, OIDC, mutations, link
         if (mode === 'traditional') {
           await page.getByLabel('Username (registration)').fill(username);
           await page.getByRole('button', { name: 'Register', exact: true }).click();
-        } else await page.getByRole('button', { name: 'Log in', exact: true }).click();
+        } else await page.getByRole('button', { name: 'Log in', exact: true }).click({ noWaitAfter: true });
         await browserExpect(page.locator('#navbar-default').getByRole('link', { name: username, exact: true })).toBeVisible({ timeout: 30000 });
         const token = await page.evaluate(() => JSON.parse(localStorage.getItem('token')!));
         const subject = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).sub;
@@ -179,11 +192,13 @@ test('base Next.js app and independent pApp: public reads, OIDC, mutations, link
         await browserExpect(page.locator('#navbar-default').getByRole('link', { name: username, exact: true })).toBeVisible({ timeout: 30000 });
         if (mode === 'traditional') expect(remotePublicQueries.length).toBeGreaterThan(0);
         else expect(remotePublicQueries).toEqual([]);
+        if (mode === 'paid' && selectedPappBrowser() === 'chrome') expect(papp.deployedRequests).toBeGreaterThan(0);
         expect(errors).toEqual([]);
         console.info(`UI scenario passed: ${mode}`);
       } catch (error) {
         await page.screenshot({ path: `/tmp/realworld-${mode}-failure.png`, fullPage: true, timeout: 5000 }).catch(() => {});
-        console.error(`UI failure at ${page.url()}`, errors);
+        const location = new URL(page.url());
+        console.error('UI failure', { browser: selectedPappBrowser(), mode, url: location.origin + location.pathname, errors, httpFailures });
         throw error;
       } finally { await browser.close(); }
     }

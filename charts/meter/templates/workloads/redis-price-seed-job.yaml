@@ -1,4 +1,4 @@
-{{- if and (or .Values.redis.enabled .Values.redis.seedJobEnabled) .Values.priceSeed.entries }}
+{{- if and (or .Values.redis.enabled .Values.redis.seedJobEnabled) (or .Values.priceSeed.entries .Values.priceSeed.margins) }}
 apiVersion: batch/v1
 kind: Job
 metadata:

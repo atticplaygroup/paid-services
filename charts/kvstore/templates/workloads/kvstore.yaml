@@ -23,6 +23,11 @@ spec:
             - { name: MINIO_BUCKET, value: {{ .Values.s3.bucket | quote }} }
             - { name: MINIO_ACCESS_KEY, valueFrom: { secretKeyRef: { name: {{ include "kvstore.s3Secret" . }}, key: accessKey } } }
             - { name: MINIO_SECRET_KEY, valueFrom: { secretKeyRef: { name: {{ include "kvstore.s3Secret" . }}, key: secretKey } } }
+            {{- if .Values.retention.signingSecret }}
+            - { name: RETENTION_CERT_FILE, value: /etc/retention/tls.crt }
+            - { name: RETENTION_KEY_FILE, value: /etc/retention/tls.key }
+            - { name: RETENTION_ORIGINS, value: {{ .Values.retention.origins | toJson | quote }} }
+            {{- end }}
           ports:
             - { name: http, containerPort: 8080 }
           readinessProbe:
@@ -30,9 +35,16 @@ spec:
             periodSeconds: 2
           volumeMounts:
             - { name: kvstore-config, mountPath: /.env, subPath: .env }
+            {{- if .Values.retention.signingSecret }}
+            - { name: retention-signer, mountPath: /etc/retention, readOnly: true }
+            {{- end }}
       volumes:
         - name: kvstore-config
           configMap: { name: {{ include "kvstore.fullname" . }}-kvstore-config }
+        {{- if .Values.retention.signingSecret }}
+        - name: retention-signer
+          secret: { secretName: {{ .Values.retention.signingSecret | quote }} }
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

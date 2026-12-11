@@ -31,7 +31,7 @@ import json,sys
 values=json.load(open(sys.argv[1]))['provider']
 values['env']['accountDomains']=['account.realworld-replica-envoy.puller-ns.svc.cluster.local']
 values['meter']['account'].update({
- 'faucetMode':False,'validCoinEnvironment':2,
+ 'faucetMode':False,'validCoinEnvironment':3,
  'trustedIssuers':[{'issuer':'https://exchange.realworld.test','jwksUrl':'http://realworld-exchange-envoy.realworld-payments.svc.cluster.local:8080/.well-known/jwks.json'}]})
 values['meter']['authz']={'allowZeroBalanceHTUs':['/account.v1.AccountService/GetBalance','/account.v1.AccountService/DepositOrCreateAccount']}
 values['cors']={'allowOrigins':['http://localhost:3001','http://127.0.0.1:3001']}

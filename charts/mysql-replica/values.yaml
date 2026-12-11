@@ -15,6 +15,13 @@ importer:
   applicationOwner: ""
   application: medium
   ociAddress: "" # envoy-s:8080
+  discoveryConfigMap: "" # config.json containing the bootstrap indices and OCI functionality
+  discoveryCashierAddress: ""
+  discoveryCashierPrincipal: ""
+  ociPlainHTTP: true
+  outproxyAddress: ""
+  outproxyCaSecretName: ""
+  noProxy: localhost,127.0.0.1,.svc,.svc.cluster.local
   stagingNamespace: staging
   manifestRepo: app-manifests
 
@@ -46,6 +53,7 @@ mysqlHttp:
 
 fullnameOverride: ""
 env:
+  exposeCreditBalance: true
   accountDomains: ["account.mysql"]
   providerManifest: "{}"
   deductionLogName: mysql_deduction

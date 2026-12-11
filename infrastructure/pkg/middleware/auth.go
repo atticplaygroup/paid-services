@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"connectrpc.com/connect"
 )
@@ -19,6 +20,8 @@ type Session struct {
 	UserId            string
 	RequestId         string
 	ExternalRequestId string
+	CoinType          int32
+	CoinEnvironment   int32
 }
 
 func NewAuthInterceptor(config *AuthConfig, unprotectedApis ...string) connect.UnaryInterceptorFunc {
@@ -39,10 +42,20 @@ func NewAuthInterceptor(config *AuthConfig, unprotectedApis ...string) connect.U
 				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("empty request_id"))
 			}
 			externalRequestId := req.Header().Get(config.ExternalRequestIdHeaderName)
+			coinType, err := strconv.ParseInt(req.Header().Get("x-paid-coin-type"), 10, 32)
+			if err != nil && req.Header().Get("x-paid-coin-type") != "" {
+				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid coin type"))
+			}
+			environment, err := strconv.ParseInt(req.Header().Get("x-paid-coin-environment"), 10, 32)
+			if err != nil && req.Header().Get("x-paid-coin-environment") != "" {
+				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid coin environment"))
+			}
 			return next(context.WithValue(ctx, sessionKey{}, &Session{
 				UserId:            userId,
 				RequestId:         requestId,
 				ExternalRequestId: externalRequestId,
+				CoinType:          int32(coinType),
+				CoinEnvironment:   int32(environment),
 			}), req)
 		}
 	}

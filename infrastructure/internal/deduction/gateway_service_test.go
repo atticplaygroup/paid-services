@@ -73,3 +73,32 @@ func TestGatewayPricingIgnoresClientServiceHeaders(t *testing.T) {
 		t.Fatalf("key=%s want %s", got, want)
 	}
 }
+
+func TestAccessLogDebitsSelectedEnvironment(t *testing.T) {
+	srv, mr := setupBalanceBackendTest(t)
+	srv.multiEnvironment = true
+	key := utils.AuthzKey("reader")
+	mr.Set(key+":1:3", "1000000")
+	mr.Set(key+":1:2", "1000000")
+	for _, field := range []string{"METER_TYPE_DURATION_MS", "METER_TYPE_INGRESS_BYTES", "METER_TYPE_EGRESS_BYTES"} {
+		mr.HSet("p:s3:1:2", field, "1")
+	}
+	entry := &datalogv3.HTTPAccessLogEntry{
+		CommonProperties: &datalogv3.AccessLogCommon{CustomTags: map[string]string{"meter_service": "s3", "paid_coin_type": "1", "paid_coin_environment": "2"}, Duration: durationpb.New(0)},
+		Request:          &datalogv3.HTTPRequestProperties{Path: "/object", RequestHeaders: map[string]string{"x-user-id": "reader", "x-paid-coin-environment": "3"}, RequestBodyBytes: 1},
+		Response:         &datalogv3.HTTPResponseProperties{},
+	}
+	msg := &alsv3.StreamAccessLogsMessage{LogEntries: &alsv3.StreamAccessLogsMessage_HttpLogs{HttpLogs: &alsv3.StreamAccessLogsMessage_HTTPAccessLogEntries{LogEntry: []*datalogv3.HTTPAccessLogEntry{entry}}}}
+	srv.handle(msg)
+	dev, _ := mr.Get(key + ":1:3")
+	test, _ := mr.Get(key + ":1:2")
+	if dev != "1000000" || test != strconv.FormatInt(1000000-utils.INFLATION, 10) {
+		t.Fatalf("devnet=%s testnet=%s", dev, test)
+	}
+	delete(entry.CommonProperties.CustomTags, "paid_coin_environment")
+	srv.handle(msg)
+	after, _ := mr.Get(key + ":1:2")
+	if after != test {
+		t.Fatalf("missing authorization metadata caused debit: %s", after)
+	}
+}

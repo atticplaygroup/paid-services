@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	DeductionService_ReportUsage_FullMethodName               = "/account.v1.DeductionService/ReportUsage"
 	DeductionService_ScheduleExternalDeduction_FullMethodName = "/account.v1.DeductionService/ScheduleExternalDeduction"
+	DeductionService_SelectEnvironment_FullMethodName         = "/account.v1.DeductionService/SelectEnvironment"
 )
 
 // DeductionServiceClient is the client API for DeductionService service.
@@ -29,6 +30,7 @@ const (
 type DeductionServiceClient interface {
 	ReportUsage(ctx context.Context, in *ReportUsageRequest, opts ...grpc.CallOption) (*ReportUsageResponse, error)
 	ScheduleExternalDeduction(ctx context.Context, in *ScheduleExternalDeductionRequest, opts ...grpc.CallOption) (*ScheduleExternalDeductionResponse, error)
+	SelectEnvironment(ctx context.Context, in *SelectEnvironmentRequest, opts ...grpc.CallOption) (*SelectEnvironmentResponse, error)
 }
 
 type deductionServiceClient struct {
@@ -59,12 +61,23 @@ func (c *deductionServiceClient) ScheduleExternalDeduction(ctx context.Context, 
 	return out, nil
 }
 
+func (c *deductionServiceClient) SelectEnvironment(ctx context.Context, in *SelectEnvironmentRequest, opts ...grpc.CallOption) (*SelectEnvironmentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SelectEnvironmentResponse)
+	err := c.cc.Invoke(ctx, DeductionService_SelectEnvironment_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DeductionServiceServer is the server API for DeductionService service.
 // All implementations must embed UnimplementedDeductionServiceServer
 // for forward compatibility.
 type DeductionServiceServer interface {
 	ReportUsage(context.Context, *ReportUsageRequest) (*ReportUsageResponse, error)
 	ScheduleExternalDeduction(context.Context, *ScheduleExternalDeductionRequest) (*ScheduleExternalDeductionResponse, error)
+	SelectEnvironment(context.Context, *SelectEnvironmentRequest) (*SelectEnvironmentResponse, error)
 	mustEmbedUnimplementedDeductionServiceServer()
 }
 
@@ -80,6 +93,9 @@ func (UnimplementedDeductionServiceServer) ReportUsage(context.Context, *ReportU
 }
 func (UnimplementedDeductionServiceServer) ScheduleExternalDeduction(context.Context, *ScheduleExternalDeductionRequest) (*ScheduleExternalDeductionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ScheduleExternalDeduction not implemented")
+}
+func (UnimplementedDeductionServiceServer) SelectEnvironment(context.Context, *SelectEnvironmentRequest) (*SelectEnvironmentResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SelectEnvironment not implemented")
 }
 func (UnimplementedDeductionServiceServer) mustEmbedUnimplementedDeductionServiceServer() {}
 func (UnimplementedDeductionServiceServer) testEmbeddedByValue()                          {}
@@ -138,6 +154,24 @@ func _DeductionService_ScheduleExternalDeduction_Handler(srv interface{}, ctx co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DeductionService_SelectEnvironment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SelectEnvironmentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeductionServiceServer).SelectEnvironment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeductionService_SelectEnvironment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeductionServiceServer).SelectEnvironment(ctx, req.(*SelectEnvironmentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DeductionService_ServiceDesc is the grpc.ServiceDesc for DeductionService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -152,6 +186,10 @@ var DeductionService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ScheduleExternalDeduction",
 			Handler:    _DeductionService_ScheduleExternalDeduction_Handler,
+		},
+		{
+			MethodName: "SelectEnvironment",
+			Handler:    _DeductionService_SelectEnvironment_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

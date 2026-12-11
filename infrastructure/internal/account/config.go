@@ -20,7 +20,8 @@ type Config struct {
 	TrustedIssuers     []TrustedIssuer `mapstructure:"-"`
 	ValidAudience      string          `mapstructure:"VALID_AUDIENCE"`
 
-	FaucetMode bool `mapstructure:"FAUCET_MODE"`
+	FaucetMode       bool `mapstructure:"FAUCET_MODE"`
+	MultiEnvironment bool `mapstructure:"MULTI_ENVIRONMENT"`
 
 	UserIdHeaderName    string `mapstructure:"USER_ID_HEADER_NAME"`
 	RequestIdHeaderName string `mapstructure:"REQUEST_ID_HEADER_NAME"`
@@ -46,7 +47,7 @@ func LoadConfig(name string, path string) (config Config) {
 	viper.SetDefault("USER_ID_HEADER_NAME", "x-user-id")
 	viper.SetDefault("REQUEST_ID_HEADER_NAME", "x-request-id")
 	for _, k := range []string{
-		"REDIS_HOST", "REDIS_PORT", "GRPC_PORT", "FAUCET_MODE",
+		"REDIS_HOST", "REDIS_PORT", "GRPC_PORT", "FAUCET_MODE", "MULTI_ENVIRONMENT",
 		"TRUSTED_ISSUERS", "VALID_AUDIENCE",
 		"VALID_COIN_TYPE", "VALID_COIN_ENVIRONMENT",
 		"BALANCE_BACKEND", "EXCHANGE_DATABASE_URL",

@@ -14,6 +14,7 @@ data:
     VALID_AUDIENCE={{ .Values.account.validAudience }}
     VALID_COIN_TYPE={{ .Values.account.validCoinType }}
     VALID_COIN_ENVIRONMENT={{ .Values.account.validCoinEnvironment }}
+    MULTI_ENVIRONMENT={{ .Values.multiEnvironment }}
     FAUCET_MODE={{ .Values.account.faucetMode }}
     BALANCE_BACKEND={{ .Values.balanceBackend }}
     EXCHANGE_DATABASE_URL={{ .Values.exchangeDatabaseURL | quote }}
