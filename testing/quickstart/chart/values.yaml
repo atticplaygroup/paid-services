@@ -26,7 +26,7 @@ proxy:
     defaultProviderDepositAmount: '100000000'
     accountOriginOverrides:
       quickstart-provider-envoy: https://quickstart-provider-envoy:8443
-      quickstart-exchange-exchange: http://quickstart-exchange-envoy:8080
+      quickstart-exchange-envoy: http://quickstart-exchange-envoy:8080
     manifestOriginOverrides:
       quickstart-provider-envoy: https://quickstart-provider-envoy:8443
       quickstart-provider-envoy:8080: https://quickstart-provider-envoy:8443
@@ -77,12 +77,12 @@ provider:
   env:
     tlsSecretName: quickstart-provider-tls
     validCoinType: 1
-    validCoinEnvironment: 2
+    validCoinEnvironment: 3
     faucetMode: false
     accountDomains:
     - account.quickstart-provider-envoy
     validAudience: bahi5maysear7xwht64tei4wjtnnxnw5nhbsjlvpxuxkiwly7c3v7e6lob6xya
-    providerManifest: '{"version":"v1","id":"bahi5maysear7xwht64tei4wjtnnxnw5nhbsjlvpxuxkiwly7c3v7e6lob6xya","exchanges":[{"id":"quickstart-exchange","hosts":["http://quickstart-exchange-exchange:8080"],"payment_coin":"PAYMENT_COIN_SUI","payment_environment":"PAYMENT_ENVIRONMENT_DEVNET"}],"signature":"eyJhbGciOiJFUzI1NiIsInR5cCI6IlBBSUQtcHJvdmlkZXItbWFuaWZlc3QiLCJqd2siOnsiY3J2IjoiUC0yNTYiLCJrdHkiOiJFQyIsIngiOiJKT2ZjMnZjNlNMdUtFV0UtVXpFSk1mVnVtZzB0eUVoandRMXVLSFlPNFNVIiwieSI6IllPVFdFc2NnUGluaEowMTBlcjFOeE5NX3hFZEswc1FDamN1TVhLNm1SYXcifX0.eyJ2ZXJzaW9uIjoidjEiLCJpZCI6ImJhaGk1bWF5c2Vhcjd4d2h0NjR0ZWk0d2p0bm54bnc1bmhic2psdnB4dXhraXdseTdjM3Y3ZTZsb2I2eHlhIiwiZXhjaGFuZ2VzIjpbeyJpZCI6InF1aWNrc3RhcnQtZXhjaGFuZ2UiLCJob3N0cyI6WyJodHRwOi8vcXVpY2tzdGFydC1leGNoYW5nZS1leGNoYW5nZTo4MDgwIl0sInBheW1lbnRfY29pbiI6IlBBWU1FTlRfQ09JTl9TVUkiLCJwYXltZW50X2Vudmlyb25tZW50IjoiUEFZTUVOVF9FTlZJUk9OTUVOVF9ERVZORVQifV19.ffwnxetwGRzpk0aRrokF5W8yMA7HAy4P2yYGF8RlFDJ65ixJv2fArVJT1Rbgn_EC4WF-9lfdEpD14e7yXIwIcw"}'
+    providerManifest: '{"version":"v1","id":"bahi5maysear7xwht64tei4wjtnnxnw5nhbsjlvpxuxkiwly7c3v7e6lob6xya","exchanges":[{"id":"quickstart-exchange","hosts":["http://quickstart-exchange-envoy:8080"],"payment_coin":"PAYMENT_COIN_SUI","payment_environment":"PAYMENT_ENVIRONMENT_DEVNET"}],"signature":"eyJhbGciOiJFUzI1NiIsInR5cCI6IlBBSUQtcHJvdmlkZXItbWFuaWZlc3QiLCJqd2siOnsiY3J2IjoiUC0yNTYiLCJrdHkiOiJFQyIsIngiOiJKT2ZjMnZjNlNMdUtFV0UtVXpFSk1mVnVtZzB0eUVoandRMXVLSFlPNFNVIiwieSI6IllPVFdFc2NnUGluaEowMTBlcjFOeE5NX3hFZEswc1FDamN1TVhLNm1SYXcifX0.eyJ2ZXJzaW9uIjoidjEiLCJpZCI6ImJhaGk1bWF5c2Vhcjd4d2h0NjR0ZWk0d2p0bm54bnc1bmhic2psdnB4dXhraXdseTdjM3Y3ZTZsb2I2eHlhIiwiZXhjaGFuZ2VzIjpbeyJpZCI6InF1aWNrc3RhcnQtZXhjaGFuZ2UiLCJob3N0cyI6WyJodHRwOi8vcXVpY2tzdGFydC1leGNoYW5nZS1lbnZveTo4MDgwIl0sInBheW1lbnRfY29pbiI6IlBBWU1FTlRfQ09JTl9TVUkiLCJwYXltZW50X2Vudmlyb25tZW50IjoiUEFZTUVOVF9FTlZJUk9OTUVOVF9ERVZORVQifV19.Sg-zgMxoIorMlmDCp1ytgGGbLOsxQIfcOJqSRqsc2Tx30J2x7lN5OcVB8gLfp5_lwS5jL7NrMMctFY4n_qRKWQ"}'
   meter:
     fullnameOverride: quickstart-provider-meter
     image:
@@ -94,11 +94,11 @@ provider:
       address: quickstart-redis:6379
     account:
       validCoinType: 1
-      validCoinEnvironment: 2
+      validCoinEnvironment: 3
       faucetMode: false
       trustedIssuers:
       - issuer: https://exchange.quickstart.demo
-        jwksUrl: http://quickstart-exchange-exchange:8080/.well-known/jwks.json
+        jwksUrl: http://quickstart-exchange-envoy:8080/.well-known/jwks.json
       validAudience: bahi5maysear7xwht64tei4wjtnnxnw5nhbsjlvpxuxkiwly7c3v7e6lob6xya
     deduction:
       feedbackEnabled: true
@@ -206,14 +206,14 @@ exchange:
     pullPolicy: IfNotPresent
   envoyImage:
     repository: envoyproxy/envoy
-    tag: v1.33.0
+    tag: v1.38.3
     pullPolicy: IfNotPresent
   databaseURL: postgres://postgres:quickstart-demo@quickstart-postgres:5432/paid?sslmode=disable
   walletMnemonic: test test test test test test test test test test test junk
   suiNetwork: devnet
   tokenSigningSeed: "0x0000000000000000000000000000000000000000000000000000000000000001"
   tokenIssuer: https://exchange.quickstart.demo
-  tokenCoinEnvironment: 2
+  tokenCoinEnvironment: 3
   env:
     accountDomains:
     - account.quickstart-exchange-envoy
@@ -230,7 +230,7 @@ exchange:
       seedJobEnabled: false
     account:
       faucetMode: false
-      validCoinEnvironment: 2
+      validCoinEnvironment: 3
     authz:
       allowZeroBalanceHTUs:
       - /account.v1.AccountService/GetBalance

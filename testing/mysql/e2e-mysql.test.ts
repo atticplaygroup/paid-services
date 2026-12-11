@@ -95,11 +95,16 @@ async function schedulePublisher(mode: "baseline" | "delta", suspend: boolean) {
   command("kubectl", ["-n", "proposer-ns", "patch", "configmap", "mysql-proposer-publisher", "--type=merge", "-p", JSON.stringify({ data: { crontab } })])
   command("kubectl", ["-n", "proposer-ns", "annotate", "pod", "mysql-proposer-0", `publisher-schedule-refresh=${Date.now()}`, "--overwrite"])
   const deadline = Date.now() + 120_000
+  let reloadRequested = false
   while (Date.now() < deadline) {
     const mounted = command("kubectl", ["-n", "proposer-ns", "exec", "mysql-proposer-0", "-c", "publisher", "--", "cat", "/etc/mysql-publisher/crontab"])
     if (mounted === crontab) {
-      // Reload drains running publications before accepting the changed schedule.
-      await sleep(2000)
+      // Reload the projected crontab after kubelet has mounted the new contents.
+      if (!reloadRequested) {
+        command("kubectl", ["-n", "proposer-ns", "exec", "mysql-proposer-0", "-c", "publisher", "--", "bash", "-ec", '[[ $(< /proc/1/comm) == supercronic ]] && kill -USR2 1'])
+        reloadRequested = true
+        await sleep(2000)
+      }
       const active = command("kubectl", ["-n", "proposer-ns", "exec", "mysql-proposer-0", "-c", "publisher", "--", "sh", "-c", "find /var/lib/mysql/publication-work -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true"])
       if (!suspend || !active.trim()) return
     }
@@ -165,31 +170,6 @@ describe("MySQL baseline and delta replication through OCI", () => {
       expect(manifest.databases[0].baseline.tag).toBe(tags.baseline)
       expect(manifest.databases[0].delta.tag).toBe(tags.delta)
       expect(tags.baseline).not.toBe(tags.delta)
-    } finally { rmSync(directory, { recursive: true, force: true }) }
-  }, 240_000)
-
-  it("restores baseline directly from S3 and downloads only deltas for replay", () => {
-    const directory = mkdtempSync(join(tmpdir(), "mysql-s3-"))
-    const env = {
-      OCI_ADDRESS, BASELINE_REPO: "baseline_app", BASELINE_TAG: baselineTag,
-      DELTA_REPO: "binlog_app", DELTA_TAG: deltaTag, OUTPUT_DIR: directory, STORAGE_MODE: "s3",
-      S3_BUCKET: "mysql-e2e", S3_PREFIX: "mysql", AWS_REGION: "us-east-1",
-      S3_ENDPOINT: "http://mysql-replica-s3.replica-ns.svc.cluster.local:8333",
-      AWS_ACCESS_KEY_ID: "replica", AWS_SECRET_ACCESS_KEY: "change-me",
-    }
-    try {
-      command("sync.sh", [], env)
-      const path = readFileSync(join(directory, "baseline-path"), "utf8").trim()
-      expect(readdirSync(path).sort()).toEqual(["@.done.json", "@.json"])
-      command("import.sh", [], { ...env, ...databaseEnv("replica"), IMPORT_MODE: "restore" })
-      expect(rows("replica")).toBe(rows("proposer"))
-      expect(readdirSync(path).sort()).toEqual(["@.done.json", "@.json"])
-      command("import.sh", [], { ...env, ...databaseEnv("replica"), IMPORT_MODE: "replay" })
-      const batches = readdirSync(join(directory, "deltas"))
-      expect(batches.length).toBe(1)
-      expect(existsSync(join(directory, "deltas", batches[0], ".replayed"))).toBe(true)
-      expect(existsSync(join(directory, "deltas", batches[0], "download"))).toBe(false)
-      expect(sql("replica", "SELECT @@GLOBAL.gtid_executed")).toBe(deltaGtidEnd)
     } finally { rmSync(directory, { recursive: true, force: true }) }
   }, 240_000)
 
@@ -281,6 +261,70 @@ exec "$REAL_ORAS" "$@"
     expect(rows("proposer")).toBe("1\talice\n2\tbob")
     expect(rows("replica")).toBe(rows("proposer"))
   })
+
+  it("restores from S3 and downloads each binlog once across overlapping deltas", () => {
+    const directory = mkdtempSync(join(tmpdir(), "mysql-s3-"))
+    const env = {
+      OCI_ADDRESS, BASELINE_REPO: "baseline_app", BASELINE_TAG: baselineTag,
+      DELTA_REPO: "binlog_app", DELTA_TAG: deltaTag, OUTPUT_DIR: directory, STORAGE_MODE: "s3",
+      S3_BUCKET: "mysql-e2e", S3_PREFIX: "mysql", AWS_REGION: "us-east-1",
+      S3_ENDPOINT: "http://mysql-replica-s3.replica-ns.svc.cluster.local:8333",
+      AWS_ACCESS_KEY_ID: "replica", AWS_SECRET_ACCESS_KEY: "change-me",
+    }
+    const wrapper = join(directory, "bin")
+    const downloadLog = join(directory, "downloads")
+    mkdirSync(wrapper)
+    writeFileSync(downloadLog, "")
+    writeFileSync(join(wrapper, "aws"), `#!/bin/bash
+for arg in "$@"; do
+  if [[ "$arg" == s3://*/binlogs/* ]]; then printf '%s\\n' "$arg" >> "$DOWNLOAD_LOG"; fi
+done
+exec "$REAL_AWS" "$@"
+`)
+    chmodSync(join(wrapper, "aws"), 0o755)
+    const replay = () => command("import.sh", [], {
+      ...env, ...databaseEnv("replica"), IMPORT_MODE: "replay",
+      PATH: `${wrapper}:${process.env.PATH}`, REAL_AWS: command("sh", ["-c", "command -v aws"]).trim(),
+      DOWNLOAD_LOG: downloadLog,
+    })
+    const batches = () => readdirSync(join(directory, "deltas")).sort().map(batch => join(directory, "deltas", batch))
+    const objects = (batch: string) => readFileSync(join(batch, "layers.tsv"), "utf8").trim().split("\n")
+      .map(line => `s3://${env.S3_BUCKET}/${line.split("\t")[3]}`)
+    const downloads = () => readFileSync(downloadLog, "utf8").trim().split("\n").filter(Boolean).sort()
+    try {
+      sql("proposer", "USE user_profile; CREATE TABLE s3_replay_counter (id INT PRIMARY KEY, value INT); INSERT INTO s3_replay_counter VALUES (1, 1)")
+      const first = publish("delta")
+      command("sync.sh", [], { ...env, DELTA_TAG: first.delta })
+      const path = readFileSync(join(directory, "baseline-path"), "utf8").trim()
+      expect(readdirSync(path).sort()).toEqual(["@.done.json", "@.json"])
+      command("import.sh", [], { ...env, ...databaseEnv("replica"), IMPORT_MODE: "restore" })
+      expect(rows("replica")).toBe(rows("proposer"))
+      replay()
+      const [firstBatch] = batches()
+      const firstObjects = objects(firstBatch)
+      expect(downloads()).toEqual([...firstObjects].sort())
+      expect(existsSync(join(firstBatch, ".replayed"))).toBe(true)
+      expect(existsSync(join(firstBatch, "download"))).toBe(false)
+      expect(sql("replica", "SELECT * FROM user_profile.s3_replay_counter")).toBe("1\t1")
+
+      sql("proposer", "USE user_profile; UPDATE s3_replay_counter SET value=value+1 WHERE id=1")
+      const second = publish("delta")
+      command("sync.sh", [], { ...env, DELTA_TAG: second.delta })
+      const [, secondBatch] = batches()
+      const secondObjects = objects(secondBatch)
+      const newObjects = secondObjects.filter(object => !firstObjects.includes(object))
+      expect(secondObjects).toEqual(expect.arrayContaining(firstObjects))
+      expect(newObjects.length).toBeGreaterThan(0)
+      writeFileSync(downloadLog, "")
+      replay()
+      expect(downloads()).toEqual(newObjects.sort())
+      expect(sql("replica", "SELECT * FROM user_profile.s3_replay_counter")).toBe("1\t2")
+      expect(gtids(sql("replica", "SELECT @@GLOBAL.gtid_executed"))).toBe(gtids(second.deltaGtidEnd))
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+      sql("proposer", "USE user_profile; DROP TABLE IF EXISTS s3_replay_counter")
+    }
+  }, 240_000)
 
   it("exports selected schemas through OCI without sensitive baseline or delta data", () => {
     const directory = mkdtempSync(join(tmpdir(), "mysql-schema-isolation-"))

@@ -42,7 +42,7 @@ func TestGenerateJwtClaims(t *testing.T) {
 		TokenCoinEnvironment:   4,
 	}}
 
-	token, err := server.generateJwt("bafk-test-provider", 42)
+	token, err := server.generateJwt("bafk-test-provider", 42, pb.CoinType_COIN_TYPE_SUI, pb.CoinEnvironment_COIN_ENVIRONMENT_DEVNET)
 	if err != nil {
 		t.Fatalf("generateJwt: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestGenerateJwtClaims(t *testing.T) {
 	}
 	if claims.Quantity != 42 ||
 		claims.CoinType != 1 ||
-		claims.CoinEnvironment != 4 ||
+		claims.CoinEnvironment != pb.CoinEnvironment_COIN_ENVIRONMENT_DEVNET ||
 		claims.Audience[0] != "bafk-test-provider" ||
 		claims.Issuer != "https://exchange.example" {
 		t.Fatalf("unexpected claims: %+v", claims.RegisteredClaims)
@@ -82,7 +82,7 @@ func TestGeneratedJwtMatchesHandleJWKS(t *testing.T) {
 		t.Fatalf("initialize keyfunc: %v", err)
 	}
 
-	token, err := server.generateJwt("bafk-test-provider", 42)
+	token, err := server.generateJwt("bafk-test-provider", 42, pb.CoinType_COIN_TYPE_SUI, pb.CoinEnvironment_COIN_ENVIRONMENT_LOCALNET)
 	if err != nil {
 		t.Fatalf("generateJwt: %v", err)
 	}

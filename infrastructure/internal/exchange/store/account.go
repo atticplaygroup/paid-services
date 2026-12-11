@@ -66,17 +66,21 @@ func (s *Store) BuyPointsTx(
 ) error {
 	// TODO: Meter usage and deduct in Deduction.
 	_, err := qtx.ChangeBalance(ctx, db.ChangeBalanceParams{
-		Principal:     arg.BuyerPrincipal,
-		BalanceChange: -arg.Req.GetAmount(),
+		Principal:       arg.BuyerPrincipal,
+		BalanceChange:   -arg.Req.GetAmount(),
+		CoinType:        int32(arg.Req.GetCoinType()),
+		CoinEnvironment: int32(arg.Req.GetCoinEnvironment()),
 	})
 	if err != nil {
 		return fmt.Errorf("debit buyer: %w", err)
 	}
 	// TODO: deduct seller for ttl if seller does not exist yet
 	if _, err := qtx.UpsertAccount(ctx, db.UpsertAccountParams{
-		Principal: arg.Req.GetAudience(),
-		Balance:   0,
-		Privilege: "user",
+		Principal:       arg.Req.GetAudience(),
+		CoinType:        int32(arg.Req.GetCoinType()),
+		CoinEnvironment: int32(arg.Req.GetCoinEnvironment()),
+		Balance:         0,
+		Privilege:       "user",
 		Ttl: pgtype.Interval{
 			Microseconds: int64(24*3600) * 1000000,
 			Valid:        true,
@@ -85,8 +89,10 @@ func (s *Store) BuyPointsTx(
 		return fmt.Errorf("upsert seller: %w", err)
 	}
 	_, err = qtx.ChangeBalance(ctx, db.ChangeBalanceParams{
-		Principal:     arg.Req.GetAudience(),
-		BalanceChange: arg.Req.GetAmount(),
+		Principal:       arg.Req.GetAudience(),
+		BalanceChange:   arg.Req.GetAmount(),
+		CoinType:        int32(arg.Req.GetCoinType()),
+		CoinEnvironment: int32(arg.Req.GetCoinEnvironment()),
 	})
 	if err != nil {
 		return fmt.Errorf("credit seller: %w", err)

@@ -7,7 +7,7 @@ const owner = await keyFromFile("pusher"), variant = await keyFromFile("oci-prov
 const replicaPrincipal = await principal(await keyFromFile("puller"))
 const index = "http://localhost:28080", storage = "http://localhost:28081", sql = "http://localhost:28082", proposer = "http://localhost:28083"
 for (const [name, origin, signer] of [["mutation", proposer, owner], ["sql", sql, variant], ["objects", storage, variant]] as const) {
-  const ad = await signAdvertisement(signer, { functionality: config[name], providers: [{ origin, principal: name === "sql" ? replicaPrincipal : await principal(signer), coinType: 1, coinEnvironment: 4, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 86400000).toISOString() }] })
+  const ad = await signAdvertisement(signer, { functionality: config[name], providers: [{ origin, principal: name === "sql" ? replicaPrincipal : await principal(signer), coinType: 1, coinEnvironment: 1, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 86400000).toISOString() }] })
   await createIndexClient(index, createAuthenticatedFetch(signer)).advertise({ advertisement: fromJson(ProviderAdvertisementSchema, ad) })
 }
 const key = await generateKeyPair("ES256", { extractable: true })

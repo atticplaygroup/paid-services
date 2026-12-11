@@ -84,14 +84,17 @@ Above are authentication. To prove you own the public key. But to be authorized 
 But where does the first money come from? There is a parameter of ALLOW_ZERO_BALANCE_HTUS to expose some API to deposit money to prevent the chicken-and-egg problem of no money. Those exposed APIs SHOULD be protected too, like with a traditional WAF or some proof of work protection. Providers typically allow zero-balance access to bootstrap RPCs such as:
 
 - `/account.v1.AccountService/DepositOrCreateAccount`
-- `/account.v1.AccountService/CreditBalance`
 
 Those RPCs still require a valid DPoP proof (authentication). They only skip the balance gate (authorization) so a new key can create or credit an account.
 
-`CreditBalance` is an in-provider faucet for demos. Public mainnet providers should keep it disabled. When it is enabled:
+Production providers keep `CreditBalance` disabled in every environment. Devnet
+and testnet funding uses real faucet payouts, transfers to Exchange, purchased
+receipts, and Account redemption. Only explicitly mainnet-scoped test fixtures
+may enable `CreditBalance`; their credits must not fund devnet or testnet accounts.
+For an isolated mainnet fixture:
 
 ```bash
-curl -sS https://kvstore.paid-services.com/account.v1.AccountService/CreditBalance \
+curl -sS "$MAINNET_FIXTURE_ORIGIN/account.v1.AccountService/CreditBalance" \
   -H "Authorization: Bearer ${PROOF}" \
   -H 'content-type: application/json' \
   -d '{"amount":1000000000}'

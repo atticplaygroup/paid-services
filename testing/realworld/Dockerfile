@@ -2,7 +2,9 @@ FROM node:22-bookworm-slim
 COPY --from=oven/bun:1.4.2-debian /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app/testing/realworld
 COPY testing/realworld/package.json testing/realworld/bun.lock ./
-RUN bun install --frozen-lockfile && bun x playwright install --with-deps chromium chrome msedge firefox webkit && apt-get update && apt-get install -y --no-install-recommends openssl libnss3-tools && rm -rf /var/lib/apt/lists/*
+COPY testing/shared/install-papp-browsers.sh /usr/local/bin/install-papp-browsers.sh
+ARG PAPP_BROWSER=chromium
+RUN bun install --frozen-lockfile && sh /usr/local/bin/install-papp-browsers.sh "$PAPP_BROWSER" && apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl libnss3-tools && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/applications/oci
 COPY applications/oci/package.json applications/oci/bun.lock ./
 RUN bun install --frozen-lockfile

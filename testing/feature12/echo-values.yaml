@@ -1,0 +1,11 @@
+gateway:
+  backend: { enabled: false, serviceSuffix: -echo }
+  env: { backendMeterService: echo, exposeCreditBalance: true }
+  meter:
+    fullnameOverride: site-echo-meter
+    redis: { enabled: true }
+    account: { faucetMode: true, validCoinEnvironment: 1 }
+    priceSeed:
+      entries:
+        - key: p:echo
+          fields: { METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }

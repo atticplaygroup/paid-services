@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect"
 	pb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/account/v1"
+	exchangepb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/exchange/v1"
 	kvstorepb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/kvstore/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -84,6 +85,8 @@ func getStorageBackend(ar connect.AnyRequest) (kvstorepb.StorageBackend, bool) {
 	switch ar.Spec().Procedure {
 	case "/kvstore.v1.MeteredStorageService/GetCASValue":
 		return kvstorepb.StorageBackend_STORAGE_BACKEND_BLOB_STORAGE, true
+	case "/kvstore.v1.MeteredStorageService/RetainDAG":
+		return kvstorepb.StorageBackend_STORAGE_BACKEND_BLOB_STORAGE, true
 	case "/kvstore.v1.MeteredStorageService/CreateCASValue":
 		msg, ok := ar.Any().(*kvstorepb.CreateCASValueRequest)
 		if ok {
@@ -142,11 +145,16 @@ func NewReportUsageInterceptor(billingServiceAddress string) connect.UnaryInterc
 				return nil, fmt.Errorf("report usage get meter: %w", err)
 			}
 			if _, reportErr := client.ReportUsage(ctx, &pb.ReportUsageRequest{
-				UserId:    meter.Meter.GetUserId(),
-				RequestId: meter.Meter.GetRequestId(),
-				Usage:     formatUsage(meter.Meter),
+				UserId:          meter.Meter.GetUserId(),
+				RequestId:       meter.Meter.GetRequestId(),
+				Usage:           formatUsage(meter.Meter),
+				CoinType:        exchangepb.CoinType(session.CoinType),
+				CoinEnvironment: exchangepb.CoinEnvironment(session.CoinEnvironment),
 			}); reportErr != nil {
 				log.Printf("report usage: %s", reportErr.Error())
+				if callErr == nil && ar.Spec().Procedure == "/kvstore.v1.MeteredStorageService/RetainDAG" {
+					return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("report retention usage: %w", reportErr))
+				}
 			}
 			return ret, callErr
 		})

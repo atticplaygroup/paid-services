@@ -12,8 +12,9 @@ import (
 	balancepkg "github.com/atticplaygroup/paid-services/infrastructure/internal/balance"
 	"github.com/redis/go-redis/v9"
 
-	pb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/account/v1"
 	"github.com/atticplaygroup/paid-services/infrastructure/pkg/middleware"
+	pb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/account/v1"
+	exchangepb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/exchange/v1"
 	"github.com/atticplaygroup/paid-services/infrastructure/pkg/utils"
 )
 
@@ -39,6 +40,25 @@ func setupFaucetTest(t *testing.T) (*Server, *miniredis.Miniredis) {
 		ProtoValidator: validator,
 	}
 	return srv, mr
+}
+
+func TestGetMarginRequiresSessionAndUsesSelectedEnvironment(t *testing.T) {
+	srv, mr := setupFaucetTest(t)
+	mr.Set("margin:1:3", "20")
+	mr.Set("margin:1:2", "50")
+	req := connect.NewRequest(&pb.GetMarginRequest{CoinType: exchangepb.CoinType_COIN_TYPE_SUI, CoinEnvironment: exchangepb.CoinEnvironment_COIN_ENVIRONMENT_TESTNET})
+	if _, err := srv.GetMargin(context.Background(), req); err == nil {
+		t.Fatal("expected unauthenticated request to fail")
+	}
+	ctx := middleware.WithSession(context.Background(), &middleware.Session{UserId: "user", RequestId: "request"})
+	response, err := srv.GetMargin(ctx, req)
+	if err != nil || response.Msg.GetMargin() != 50 {
+		t.Fatalf("margin=%v err=%v", response, err)
+	}
+	req.Msg.CoinEnvironment = 99
+	if _, err := srv.GetMargin(ctx, req); err == nil {
+		t.Fatal("expected invalid environment to fail")
+	}
 }
 
 func TestFaucetDisabled(t *testing.T) {

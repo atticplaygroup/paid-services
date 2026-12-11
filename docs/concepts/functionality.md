@@ -19,6 +19,8 @@ A variant narrows that behavior to the service the client actually wants. Two se
 
 Variants can also describe geographic requirements and other service-level requirements, such as availability, throughput, latency, and freshness. These attributes express expectations; declaring them does not enforce them.
 
+The boundary of behavior and variant is that behavior is searchable via identity. variant includes attributes to facilitate the search, with schema defined by the behavior, like payment coin environment, prices, network quality, etc.
+
 ## A concrete example
 
 Suppose a publisher, acting as a [proposer](./proposer.md), maintains a public video collection. A functionality for viewing it could specify:

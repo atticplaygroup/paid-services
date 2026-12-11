@@ -1,11 +1,14 @@
 fullnameOverride: index
 env:
+  # Mainnet-only financial component fixture; production defaults block this route.
+  exposeCreditBalance: true
   mysqlDsn: routing:routing-password@tcp(mysql:3306)/routing?parseTime=true
 meter:
   fullnameOverride: index-meter
   redis: {host: redis, address: 'redis:6379'}
   account:
     validAudience: routing-index
+    validCoinEnvironment: 1
     faucetMode: true
   priceSeed:
     entries:

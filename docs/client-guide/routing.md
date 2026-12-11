@@ -249,7 +249,7 @@ Wrap browser fetch with `createAuthenticatedFetch(customerKey)` from
 `applications/client-auth`, then pass it to `createRoutedFetch`. Authentication
 runs after routing and binds a fresh DPoP proof to the final URL and method.
 Provision and fund the client's signing key separately; never embed a publisher's
-private key in the frontend. The browser E2E uses CreditBalance fixtures and
+private key in the frontend. The browser routing test uses mainnet-only CreditBalance fixtures and
 requires neither cashier nor outproxy. Envoy gateways handle credential-free CORS preflights before authentication;
 actual calls remain authenticated. The exchange, index, KvStore, OCI, and MySQL
 replica charts default to `cors.allowOrigins: ["*"]` for browser access from any

@@ -1,0 +1,11 @@
+{{ define "main" }}
+<section class="document">
+  <h1>{{ .LinkTitle }}</h1>
+  {{ .Content }}
+  <ul class="document-list">
+    {{ range .Pages.ByLinkTitle }}
+    <li><a href="{{ .RelPermalink }}">{{ .LinkTitle | default (.File.ContentBaseName | humanize) }}</a></li>
+    {{ end }}
+  </ul>
+</section>
+{{ end }}

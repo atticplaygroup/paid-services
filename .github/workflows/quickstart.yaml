@@ -49,6 +49,10 @@ jobs:
         run: bash testing/quickstart/quickstart-read.sh
       - name: Read through the independently installed proxy chart
         run: bash testing/quickstart/standalone-proxy.sh
+      - name: Publish, discover and read a signed collection
+        run: |
+          docker build -f testing/quickstart/Dockerfile.collection -t "$IMAGE_PREFIX/quickstart-collection:$IMAGE_TAG" .
+          bash testing/quickstart/collection-test.sh
       - name: Failure diagnostics
         if: failure()
         run: |
@@ -57,3 +61,5 @@ jobs:
           for pod in $(kubectl -n quickstart get pods -o name); do
             kubectl -n quickstart logs "$pod" --all-containers --tail=200 || true
           done
+          kubectl -n quickstart-index get pods,jobs,events -o wide || true
+          for pod in $(kubectl -n quickstart-index get pods -o name); do kubectl -n quickstart-index logs "$pod" --all-containers --tail=100 || true; done

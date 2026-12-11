@@ -1,14 +1,16 @@
 import { expect as browserExpect } from 'playwright/test';
 import { setupGateway } from '../papp/gateway-fixture.ts';
 import type { Config } from './config.ts';
+import type { Functionality } from '../../applications/papp-sdk/src/lib.ts';
 import type { Page } from 'playwright';
 
 // Application-only setup: built frontend assets, OIDC and the pinned mutation API.
 // Gateway publication, TLS and user-server transport are shared infrastructure.
-export async function setupPapp(config: Config, customer: CryptoKeyPair, proposerOrigin: string, options: { tls?: { cert: string; key: string } } = {}) {
+export async function setupPapp(config: Config, customer: CryptoKeyPair, proposerOrigin: string, options: { tls?: { cert: string; key: string }; echo?: Functionality } = {}) {
   if (!config.sql) throw new Error('Seed the migrated pApp SQL publication before setup');
+  const callbackPath = options.echo ? '/conduit/callback' : '/callback';
   const gateway = await setupGateway(config, customer, {
-    name: 'realworld', tls: options.tls,
+    name: options.echo ? 'echo-conduit' : 'realworld', tls: options.tls,
     async files(base) {
       const files: Record<string, Uint8Array> = {};
       const root = 'examples/realworld-papp/frontend/dist';
@@ -17,13 +19,13 @@ export async function setupPapp(config: Config, customer: CryptoKeyPair, propose
       }
       if (!files['index.html']) throw new Error('Build examples/realworld-papp/frontend before publishing');
       const { indices: _indices, providerScorings: _scorings, ...appConfig } = config;
-      const frontendConfig = { ...appConfig, sql: config.sql, callback: base + '/callback', oidcOrigin: 'https://localhost:4000', mutationOrigin: 'https://localhost:3004' };
+      const frontendConfig = { ...appConfig, sql: config.sql, callback: base + callbackPath, functionality: options.echo, oidcOrigin: 'https://localhost:4000', mutationOrigin: 'https://localhost:3004' };
       files['config.js'] = new TextEncoder().encode(`globalThis.PAID_CONFIG=${JSON.stringify(frontendConfig).replace(/</g, '\\u003c')}`);
       return files;
     },
   });
   const idpOrigin = 'http://localhost:4005';
-  const idp = Bun.spawn([process.execPath, 'testing/shared/oidc-idp.ts'], { env: { ...process.env, PORT: '4005', OIDC_CALLBACKS: JSON.stringify([gateway.base + '/callback', 'https://localhost:3004/callback']), OIDC_ISSUER: config.issuer }, stdout: 'inherit', stderr: 'inherit' });
+  const idp = Bun.spawn([process.execPath, 'testing/shared/oidc-idp.ts'], { env: { ...process.env, PORT: '4005', OIDC_CALLBACKS: JSON.stringify([gateway.base + callbackPath, 'https://localhost:3004/callback']), OIDC_ISSUER: config.issuer }, stdout: 'inherit', stderr: 'inherit' });
   const servers: ReturnType<typeof Bun.serve>[] = [];
   try {
     let ready = false;
@@ -48,6 +50,7 @@ export async function setupPapp(config: Config, customer: CryptoKeyPair, propose
   }
   return {
     base: gateway.base, ca: gateway.ca, spki: gateway.spki, idpOrigin, calls: gateway.calls, setMode: gateway.setMode,
+    get deployedRequests() { return gateway.deployedRequests },
     refreshAdvertisements: gateway.refreshAdvertisements,
     async bootstrap(page: Page) {
       await gateway.configure(page);

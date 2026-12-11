@@ -45,15 +45,21 @@ func main() {
 	if _, err = db.ExecContext(ctx, schema.Schema); err != nil {
 		log.Fatal(err)
 	}
+	for _, statement := range schema.DiscoverySchemaStatements() {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			log.Fatalf("initialize discovery schema: %v", err)
+		}
+	}
 	addr := os.Getenv("LISTEN_ADDRESS")
 	if addr == "" {
 		addr = ":3000"
 	}
+	discovery := index.NewDiscoveryHandler(db)
 	path, handler := index.NewHandler(&index.Server{Queries: indexdb.New(db), Scorers: scorers})
 	connecthttp.Serve(connecthttp.Options{
 		Address:  addr,
 		Handlers: append([]connecthttp.Handler{{Path: path, Handler: handler}}, connecthttp.ReflectHandlers(indexconnect.IndexServiceName)...),
-		ExtraHandlers: []connecthttp.Route{{Pattern: "GET /healthz", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ExtraHandlers: []connecthttp.Route{{Pattern: "/v1/discovery/", Handler: discovery}, {Pattern: "GET /healthz", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if db.PingContext(r.Context()) != nil {
 				http.Error(w, "database unavailable", 503)
 				return

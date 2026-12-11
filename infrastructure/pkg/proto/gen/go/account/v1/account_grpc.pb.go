@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	AccountService_DepositOrCreateAccount_FullMethodName = "/account.v1.AccountService/DepositOrCreateAccount"
 	AccountService_GetBalance_FullMethodName             = "/account.v1.AccountService/GetBalance"
+	AccountService_GetMargin_FullMethodName              = "/account.v1.AccountService/GetMargin"
 	AccountService_GetAccount_FullMethodName             = "/account.v1.AccountService/GetAccount"
 	AccountService_CreditBalance_FullMethodName          = "/account.v1.AccountService/CreditBalance"
 	AccountService_GetMeterFeedback_FullMethodName       = "/account.v1.AccountService/GetMeterFeedback"
@@ -32,6 +33,7 @@ const (
 type AccountServiceClient interface {
 	DepositOrCreateAccount(ctx context.Context, in *DepositOrCreateAccountRequest, opts ...grpc.CallOption) (*DepositOrCreateAccountResponse, error)
 	GetBalance(ctx context.Context, in *GetBalanceRequest, opts ...grpc.CallOption) (*GetBalanceResponse, error)
+	GetMargin(ctx context.Context, in *GetMarginRequest, opts ...grpc.CallOption) (*GetMarginResponse, error)
 	GetAccount(ctx context.Context, in *GetAccountRequest, opts ...grpc.CallOption) (*GetAccountResponse, error)
 	CreditBalance(ctx context.Context, in *CreditBalanceRequest, opts ...grpc.CallOption) (*CreditBalanceResponse, error)
 	GetMeterFeedback(ctx context.Context, in *GetMeterFeedbackRequest, opts ...grpc.CallOption) (*GetMeterFeedbackResponse, error)
@@ -59,6 +61,16 @@ func (c *accountServiceClient) GetBalance(ctx context.Context, in *GetBalanceReq
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetBalanceResponse)
 	err := c.cc.Invoke(ctx, AccountService_GetBalance_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *accountServiceClient) GetMargin(ctx context.Context, in *GetMarginRequest, opts ...grpc.CallOption) (*GetMarginResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMarginResponse)
+	err := c.cc.Invoke(ctx, AccountService_GetMargin_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -101,6 +113,7 @@ func (c *accountServiceClient) GetMeterFeedback(ctx context.Context, in *GetMete
 type AccountServiceServer interface {
 	DepositOrCreateAccount(context.Context, *DepositOrCreateAccountRequest) (*DepositOrCreateAccountResponse, error)
 	GetBalance(context.Context, *GetBalanceRequest) (*GetBalanceResponse, error)
+	GetMargin(context.Context, *GetMarginRequest) (*GetMarginResponse, error)
 	GetAccount(context.Context, *GetAccountRequest) (*GetAccountResponse, error)
 	CreditBalance(context.Context, *CreditBalanceRequest) (*CreditBalanceResponse, error)
 	GetMeterFeedback(context.Context, *GetMeterFeedbackRequest) (*GetMeterFeedbackResponse, error)
@@ -119,6 +132,9 @@ func (UnimplementedAccountServiceServer) DepositOrCreateAccount(context.Context,
 }
 func (UnimplementedAccountServiceServer) GetBalance(context.Context, *GetBalanceRequest) (*GetBalanceResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetBalance not implemented")
+}
+func (UnimplementedAccountServiceServer) GetMargin(context.Context, *GetMarginRequest) (*GetMarginResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetMargin not implemented")
 }
 func (UnimplementedAccountServiceServer) GetAccount(context.Context, *GetAccountRequest) (*GetAccountResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetAccount not implemented")
@@ -182,6 +198,24 @@ func _AccountService_GetBalance_Handler(srv interface{}, ctx context.Context, de
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AccountServiceServer).GetBalance(ctx, req.(*GetBalanceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AccountService_GetMargin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMarginRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AccountServiceServer).GetMargin(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AccountService_GetMargin_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AccountServiceServer).GetMargin(ctx, req.(*GetMarginRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -254,6 +288,10 @@ var AccountService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetBalance",
 			Handler:    _AccountService_GetBalance_Handler,
+		},
+		{
+			MethodName: "GetMargin",
+			Handler:    _AccountService_GetMargin_Handler,
 		},
 		{
 			MethodName: "GetAccount",

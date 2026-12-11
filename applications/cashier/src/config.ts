@@ -25,6 +25,9 @@ export interface CashierConfig {
   defaultProviderDepositAmount: bigint
   accountOriginOverrides: Record<string, string>
   manifestOriginOverrides: Record<string, string>
+  multiEnvironment?: boolean
+  providerMargin?: bigint
+  providerBalanceCap?: bigint
 }
 
 const DEFAULT_CHAIN_DEPOSIT_AMOUNT = 100_000_000n
@@ -58,6 +61,9 @@ export function parseCashierConfig(rawConfig: string): CashierConfig {
     defaultProviderDepositAmount?: string | number
     accountOriginOverrides?: Record<string, string>
     manifestOriginOverrides?: Record<string, string>
+    multiEnvironment?: boolean
+    providerMargin?: string | number
+    providerBalanceCap?: string | number
   }
   const config = JSON.parse(rawConfig) as RawCashierConfig
   const rawAccounts = config.accounts
@@ -85,6 +91,9 @@ export function parseCashierConfig(rawConfig: string): CashierConfig {
     return { principal: raw.principal, masterSecret: masterSecretBytes, payments }
   })
   const accountSalt = config.accountSalt ? decodeConfigBytes("accountSalt", config.accountSalt) : new TextEncoder().encode("cashier-account-salt")
+  const providerMargin = config.providerMargin === undefined ? DEFAULT_PROVIDER_DEPOSIT_AMOUNT : BigInt(config.providerMargin)
+  const providerBalanceCap = config.providerBalanceCap === undefined ? DEFAULT_PROVIDER_DEPOSIT_AMOUNT : BigInt(config.providerBalanceCap)
+  if (providerMargin < 0n || providerBalanceCap < 0n) throw new Error("provider margin and balance cap must be non-negative")
   return {
     accounts,
     accountSalt,
@@ -92,6 +101,9 @@ export function parseCashierConfig(rawConfig: string): CashierConfig {
     defaultProviderDepositAmount: config.defaultProviderDepositAmount !== undefined ? BigInt(config.defaultProviderDepositAmount) : DEFAULT_PROVIDER_DEPOSIT_AMOUNT,
     accountOriginOverrides: config.accountOriginOverrides ?? {},
     manifestOriginOverrides: config.manifestOriginOverrides ?? {},
+    multiEnvironment: config.multiEnvironment === true,
+    providerMargin,
+    providerBalanceCap,
   }
 }
 

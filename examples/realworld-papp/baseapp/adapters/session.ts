@@ -4,7 +4,7 @@ const issuer = () => process.env.OIDC_ISSUER!;
 let keys: ReturnType<typeof createRemoteJWKSet>;
 export async function authenticate(authorization?: string) {
   if (!authorization?.startsWith('Bearer ')) throw new Error('Login required');
-  keys ??= createRemoteJWKSet(new URL((process.env.OIDC_BACKCHANNEL_URL ?? issuer()) + '/jwks'));
+  keys ??= createRemoteJWKSet(new URL(process.env.OIDC_JWKS_URL ?? ((process.env.OIDC_BACKCHANNEL_URL ?? issuer()) + '/jwks')));
   const { payload } = await jwtVerify(authorization.slice(7), keys, { issuer: issuer(), audience: process.env.OIDC_AUDIENCE ?? 'realworld' });
   if (!payload.sub) throw new Error('Missing subject');
   return payload;

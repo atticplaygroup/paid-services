@@ -40,6 +40,8 @@ service ExchangeService {
 message BuyPointsRequest {
   string audience = 1 [(buf.validate.field).string.pattern = "^[a-z2-7]{62}$"];
   int64 amount = 2 [(buf.validate.field).int64.gt = 0];
+  CoinType coin_type = 3;
+  CoinEnvironment coin_environment = 4;
 }
 
 message BuyPointsResponse {
@@ -117,6 +119,7 @@ message BatchProcessWithdrawsRequest {
       lte: 65535
     }
   ];
+  CoinEnvironment coin_environment = 2;
 }
 
 message BatchProcessWithdrawsResponse {
@@ -139,6 +142,8 @@ message Withdrawal {
   int64 priority_fee = 5 [
     (buf.validate.field).int64.gt = 0
   ];
+  CoinType coin_type = 6;
+  CoinEnvironment coin_environment = 7;
 }
 
 message CreateWithdrawRequest {
@@ -177,6 +182,7 @@ message DepositRequest {
   SuiDepositProof proof = 2 [
     (buf.validate.field).required = true
   ];
+  CoinEnvironment coin_environment = 3;
 }
 
 message DepositResponse {
@@ -187,6 +193,7 @@ message DepositResponse {
 
 message GetChallengeRequest {
   string address = 1 [(buf.validate.field).string.pattern = "0x[a-f0-9]{64}"];
+  CoinEnvironment coin_environment = 2;
 }
 
 message GetChallengeResponse {

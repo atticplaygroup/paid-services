@@ -30,6 +30,39 @@ Each gateway price hash contains `METER_TYPE_DURATION_MS`,
 milliseconds; ingress and egress include headers and bodies. Configure initial
 prices through `meter.priceSeed.entries`, then adjust the Redis fields as needed.
 
+### Multiple coin environments
+
+Set `meter.multiEnvironment: true` and seed each service's prices using
+`<service key>:<coin type>:<coin environment>`. SUI is coin type `1`; its
+mainnet, testnet and devnet environments are `1`, `2` and `3`. Seed each
+environment's `margin:<coin type>:<coin environment>` through
+`meter.priceSeed.margins`. The meter selects the first enabled environment in
+devnet, testnet, mainnet order whose balance is greater than its margin and
+whose prices meet the request's caps. The public
+`/.well-known/paid-prices.json` route exposes the configured price schedules.
+
+Caps are checked at admission. The selected environment stays fixed, but the
+meter reads its Redis prices again when deducting usage. A price increase during
+the request can therefore make the final unit price exceed the admission cap.
+Callers must also keep enough balance to pay for downstream feedback requests.
+
+For browser mining, configure `userServer.mining` with the trusted Exchange
+audience and an entry for each faucet environment. The faucet, Sui RPC and
+Exchange URLs must be accessible from the browser with CORS configured.
+The Exchange must enable its matching network wallet and the
+user-server Account must trust its receipt issuer.
+
+For mainnet payments, enable `meter.multiEnvironment` and configure
+`userServer.mainnetPayment` with `audience`, `exchangeUrl`, `rpcUrl`,
+`depositAmount`, and `buyAmount`. Quote the amounts as integer strings in MIST
+and points respectively. The settings page links to `/payment`, which shows the
+amount and current mainnet points balance. Users choose a Sui browser wallet and
+approve a real mainnet transfer and the Exchange deposit proof. The browser
+creates a fresh temporary Exchange identity, buys a mainnet receipt, and submits
+it to the user-server Account for normal signature and replay validation. Wallet
+private keys stay in the wallet. Mainnet payments require an explicit user click;
+they never run automatically with faucet mining.
+
 ## Cascade metering
 
 <!-- Feedback metering: query resource usage a period later. Pull based usage reporting. External request id to track user. -->

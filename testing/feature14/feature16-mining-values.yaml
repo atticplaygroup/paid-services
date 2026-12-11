@@ -1,0 +1,35 @@
+userServer:
+  mining:
+    audience: bahi5maysedbh6ptlcffjzyketz3jqjayeqmykmqohg35xqr6r2p2h3nhubn6s
+    environments:
+      - environment: devnet
+        faucetUrl: https://faucet.example.test:3003
+        rpcUrl: https://rpc.example.test:3003
+        exchangeUrl: https://exchange.example.test:3003
+        depositAmount: '10000000000'
+        buyAmount: '10000000000'
+        threshold: '1000000'
+      - environment: testnet
+        faucetUrl: https://testnet-faucet.example.test:3003
+        rpcUrl: https://rpc.example.test:3003
+        exchangeUrl: https://exchange.example.test:3003
+        depositAmount: '10000000000'
+        buyAmount: '10000000000'
+        threshold: '1000000'
+meter:
+  multiEnvironment: true
+  account:
+    validAudience: bahi5maysedbh6ptlcffjzyketz3jqjayeqmykmqohg35xqr6r2p2h3nhubn6s
+    validCoinType: 1
+    trustedIssuers:
+      - issuer: https://exchange.realworld.test
+        jwksUrl: http://203.0.113.11:8080/.well-known/jwks.json
+  priceSeed:
+    entries:
+      - key: p:3:3:1:3
+        fields: { METER_TYPE_GET: '1', METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }
+      - key: p:3:3:1:2
+        fields: { METER_TYPE_GET: '1', METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }
+    margins:
+      - { coinType: 1, coinEnvironment: 3, amount: 0 }
+      - { coinType: 1, coinEnvironment: 2, amount: 0 }

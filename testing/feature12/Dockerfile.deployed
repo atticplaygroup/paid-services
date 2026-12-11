@@ -1,0 +1,18 @@
+FROM oven/bun:1.4.2-debian
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+COPY --from=hugo /hugo /usr/local/bin/hugo
+WORKDIR /app/testing
+COPY testing/package.json testing/bun.lock ./
+RUN bun install --frozen-lockfile && bunx playwright install --with-deps chromium
+WORKDIR /app
+COPY applications ./applications
+RUN for package in cashier client-auth ipfs oci papp-gateway papp-sdk router; do (cd "applications/$package" && bun install --frozen-lockfile); done
+COPY proposer/app-packer ./proposer/app-packer
+COPY examples/echo-server ./examples/echo-server
+RUN cd examples/echo-server && bun install --frozen-lockfile
+COPY website ./website
+COPY docs ./docs
+COPY testing/feature12 ./testing/feature12
+COPY testing/fixtures ./testing/fixtures
+COPY testing/shared ./testing/shared
+COPY testing/routing/scoring.json ./testing/routing/scoring.json

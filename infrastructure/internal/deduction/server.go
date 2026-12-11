@@ -6,17 +6,21 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect"
 	balancebackend "github.com/atticplaygroup/paid-services/infrastructure/internal/balance"
 	balancepkg "github.com/atticplaygroup/paid-services/infrastructure/internal/balance"
+	metering "github.com/atticplaygroup/paid-services/infrastructure/internal/meter"
 	pb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/account/v1"
 	"github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/account/v1/accountconnect"
+	exchangepb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/exchange/v1"
 	utils "github.com/atticplaygroup/paid-services/infrastructure/pkg/utils"
 	datalogv3 "github.com/envoyproxy/go-control-plane/envoy/data/accesslog/v3"
 	alsv3 "github.com/envoyproxy/go-control-plane/envoy/service/accesslog/v3"
@@ -26,13 +30,15 @@ import (
 type Server struct {
 	alsv3.UnimplementedAccessLogServiceServer
 	pb.UnimplementedDeductionServiceServer
-	redisClient  redis.UniversalClient
-	balanceStore balancepkg.Store
+	redisClient      redis.UniversalClient
+	balanceStore     balancepkg.Store
+	multiEnvironment bool
 
 	// Meter feedback config
-	feedbackEnabled bool
-	feedbackTTL     time.Duration
-	outproxyAddr    string
+	feedbackEnabled   bool
+	feedbackTTL       time.Duration
+	outproxyAddr      string
+	feedbackTransport http.RoundTripper
 
 	// In-memory scheduled deductions
 	mu       sync.Mutex
@@ -44,6 +50,10 @@ type scheduledDeduction struct {
 	feedbackServiceAddr string
 	externalRequestID   string
 	delay               time.Duration
+	authorization       string
+	coinType            exchangepb.CoinType
+	coinEnvironment     exchangepb.CoinEnvironment
+	priceCondition      string
 }
 
 func New(config Config) (*Server, error) {
@@ -57,13 +67,18 @@ func New(config Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	balanceStore, err = balancebackend.DefaultExchangeEnvironment(balanceStore, config.BalanceBackend, config.MultiEnvironment, config.DefaultCoinType, config.DefaultCoinEnvironment)
+	if err != nil {
+		return nil, err
+	}
 	return &Server{
-		redisClient:     redisClient,
-		balanceStore:    balanceStore,
-		feedbackEnabled: config.MeterFeedbackEnabled,
-		feedbackTTL:     config.MeterFeedbackTTL(),
-		outproxyAddr:    config.OutproxyAddress,
-		schedule:        make(map[string]scheduledDeduction),
+		redisClient:      redisClient,
+		balanceStore:     balanceStore,
+		multiEnvironment: config.MultiEnvironment,
+		feedbackEnabled:  config.MeterFeedbackEnabled,
+		feedbackTTL:      config.MeterFeedbackTTL(),
+		outproxyAddr:     config.OutproxyAddress,
+		schedule:         make(map[string]scheduledDeduction),
 	}, nil
 }
 
@@ -106,7 +121,22 @@ func (s *Server) handle(msg *alsv3.StreamAccessLogsMessage) {
 					externalRequestID = id
 				}
 			}
-			if err := s.deduct(key, getDPoPEntryIO(e), principal, externalRequestID); err != nil {
+			metadata := e.GetCommonProperties().GetMetadata().GetFilterMetadata()["envoy.filters.http.ext_authz"]
+			coinValue := metadata.GetFields()["coin_type"].GetStringValue()
+			environmentValue := metadata.GetFields()["coin_environment"].GetStringValue()
+			if coinValue == "" {
+				coinValue = e.GetCommonProperties().GetCustomTags()["paid_coin_type"]
+			}
+			if environmentValue == "" {
+				environmentValue = e.GetCommonProperties().GetCustomTags()["paid_coin_environment"]
+			}
+			coin, _ := strconv.ParseInt(coinValue, 10, 32)
+			environment, _ := strconv.ParseInt(environmentValue, 10, 32)
+			// Bootstrap and unauthenticated routes have no selected environment.
+			if s.multiEnvironment && (coin == 0 || environment == 0) {
+				continue
+			}
+			if err := s.deduct(key, getDPoPEntryIO(e), principal, externalRequestID, exchangepb.CoinType(coin), exchangepb.CoinEnvironment(environment)); err != nil {
 				log.Printf("deduct: %v", err)
 				continue
 			}
@@ -143,6 +173,9 @@ func formatDPoPKey(e *datalogv3.HTTPAccessLogEntry) (string, error) {
 	hostname := c.GetTlsProperties().GetTlsSniHostname()
 	port := c.GetDownstreamLocalAddress().GetSocketAddress().GetPortValue()
 	path := e.GetRequest().GetPath()
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
 	return fmt.Sprintf("p:%s:%d:%s", hostname, port, path), nil
 }
 
@@ -154,8 +187,18 @@ func (s *Server) getPrice(ctx context.Context, serviceId string, field *pb.Usage
 	return strconv.ParseFloat(str, 64)
 }
 
-func (s *Server) deduct(serviceId string, e *entryIO, principal string, externalRequestID string) error {
+func (s *Server) deduct(serviceId string, e *entryIO, principal string, externalRequestID string, coin exchangepb.CoinType, environment exchangepb.CoinEnvironment) error {
 	ctx := context.Background()
+	if !s.multiEnvironment {
+		coin, environment = 0, 0
+	}
+	store, err := balancepkg.ForEnvironment(s.balanceStore, int32(coin), int32(environment))
+	if err != nil {
+		return err
+	}
+	if environment != 0 {
+		serviceId = metering.PriceKey(serviceId, coin, environment)
+	}
 	durationUnitPrice, err := s.getPrice(ctx, serviceId, pb.Usage_METER_TYPE_DURATION_MS.Enum())
 	if err != nil {
 		return fmt.Errorf("duration price: %w", err)
@@ -168,10 +211,13 @@ func (s *Server) deduct(serviceId string, e *entryIO, principal string, external
 	if err != nil {
 		return fmt.Errorf("egress price: %w", err)
 	}
-	totalPrice := e.DurationMs*durationUnitPrice + e.ReceivedBytes*ingressUnitPrice + e.SentBytes*egressUnitPrice
-	price := int64(totalPrice) * utils.INFLATION
+	durationPrice := int64(e.DurationMs*durationUnitPrice) * utils.INFLATION
+	ingressPrice := int64(e.ReceivedBytes*ingressUnitPrice) * utils.INFLATION
+	price := int64(e.DurationMs*durationUnitPrice+e.ReceivedBytes*ingressUnitPrice+e.SentBytes*egressUnitPrice) * utils.INFLATION
+	// Preserve aggregate rounding and assign its remainder to the last component.
+	egressPrice := price - durationPrice - ingressPrice
 
-	if _, err := s.balanceStore.Deduct(ctx, principal, price); err != nil {
+	if _, err := store.Deduct(ctx, principal, price); err != nil {
 		if errors.Is(err, balancepkg.ErrNotFound) {
 			return fmt.Errorf("account not found: %w", err)
 		}
@@ -180,19 +226,22 @@ func (s *Server) deduct(serviceId string, e *entryIO, principal string, external
 
 	// Store meter feedback if enabled and we have an external request id
 	if s.feedbackEnabled && externalRequestID != "" {
-		s.storeFeedback(ctx, externalRequestID, int32(pb.Usage_METER_TYPE_DURATION_MS), int64(e.DurationMs*durationUnitPrice)*utils.INFLATION)
-		s.storeFeedback(ctx, externalRequestID, int32(pb.Usage_METER_TYPE_INGRESS_BYTES), int64(e.ReceivedBytes*ingressUnitPrice)*utils.INFLATION)
-		s.storeFeedback(ctx, externalRequestID, int32(pb.Usage_METER_TYPE_EGRESS_BYTES), int64(e.SentBytes*egressUnitPrice)*utils.INFLATION)
+		s.storeFeedback(ctx, externalRequestID, int32(pb.Usage_METER_TYPE_DURATION_MS), durationPrice, int32(coin), int32(environment))
+		s.storeFeedback(ctx, externalRequestID, int32(pb.Usage_METER_TYPE_INGRESS_BYTES), ingressPrice, int32(coin), int32(environment))
+		s.storeFeedback(ctx, externalRequestID, int32(pb.Usage_METER_TYPE_EGRESS_BYTES), egressPrice, int32(coin), int32(environment))
 	}
 
 	return nil
 }
 
-func (s *Server) storeFeedback(ctx context.Context, externalRequestID string, meterType int32, price int64) {
+func (s *Server) storeFeedback(ctx context.Context, externalRequestID string, meterType int32, price int64, coin, environment int32) {
 	key := fmt.Sprintf("feedback:%s", externalRequestID)
 	field := strconv.Itoa(int(meterType))
 	pipe := s.redisClient.Pipeline()
 	pipe.HIncrBy(ctx, key, field, price)
+	if environment != 0 {
+		pipe.HSet(ctx, key, "coin_type", coin, "coin_environment", environment)
+	}
 	pipe.Expire(ctx, key, s.feedbackTTL)
 	if _, err := pipe.Exec(ctx); err != nil {
 		log.Printf("store feedback: %v", err)
@@ -207,6 +256,10 @@ func (s *Server) ScheduleExternalDeduction(ctx context.Context, req *connect.Req
 		feedbackServiceAddr: r.GetFeedbackServiceAddress(),
 		externalRequestID:   r.GetExternalRequestId(),
 		delay:               time.Duration(r.DelaySeconds) * time.Second,
+		authorization:       req.Header().Get("Authorization"),
+		coinType:            r.GetCoinType(),
+		coinEnvironment:     r.GetCoinEnvironment(),
+		priceCondition:      r.GetPriceCondition(),
 	}
 
 	s.mu.Lock()
@@ -219,10 +272,23 @@ func (s *Server) ScheduleExternalDeduction(ctx context.Context, req *connect.Req
 }
 
 func (s *Server) executeExternalDeduction(sd scheduledDeduction) {
+	defer func() {
+		s.mu.Lock()
+		if current, ok := s.schedule[sd.externalRequestID]; ok && current == sd {
+			delete(s.schedule, sd.externalRequestID)
+		}
+		s.mu.Unlock()
+	}()
 	time.Sleep(sd.delay)
 
-	httpClient := &http.Client{}
-	if s.outproxyAddr != "" {
+	httpClient := &http.Client{Timeout: 15 * time.Second}
+	if s.feedbackTransport != nil {
+		httpClient.Transport = s.feedbackTransport
+	} else if sd.authorization != "" {
+		// An authenticated browser request must never turn a later DNS lookup
+		// into access to the user server's private network.
+		httpClient.Transport = &http.Transport{DialContext: dialPublicFeedback}
+	} else if s.outproxyAddr != "" {
 		// Route through outproxy for the GetMeterFeedback call
 		proxyURL, err := url.Parse(s.outproxyAddr)
 		if err == nil {
@@ -235,9 +301,16 @@ func (s *Server) executeExternalDeduction(sd scheduledDeduction) {
 		httpClient,
 		sd.feedbackServiceAddr,
 	)
-	resp, err := client.GetMeterFeedback(context.Background(), connect.NewRequest(&pb.GetMeterFeedbackRequest{
+	feedbackRequest := connect.NewRequest(&pb.GetMeterFeedbackRequest{
 		ExternalRequestId: sd.externalRequestID,
-	}))
+	})
+	if sd.authorization != "" {
+		feedbackRequest.Header().Set("Authorization", sd.authorization)
+	}
+	if sd.priceCondition != "" {
+		feedbackRequest.Header().Set(metering.PriceConditionHeader, sd.priceCondition)
+	}
+	resp, err := client.GetMeterFeedback(context.Background(), feedbackRequest)
 	if err != nil {
 		log.Printf("external deduction query feedback: %v", err)
 		return
@@ -247,8 +320,17 @@ func (s *Server) executeExternalDeduction(sd scheduledDeduction) {
 	if feedback == nil || feedback.TotalPrice <= 0 {
 		return
 	}
+	if sd.coinEnvironment != 0 && (feedback.GetCoinType() != int32(sd.coinType) || feedback.GetCoinEnvironment() != int32(sd.coinEnvironment)) {
+		log.Printf("external deduction feedback environment does not match admission")
+		return
+	}
 
-	if _, err := s.balanceStore.Deduct(context.Background(), sd.userID, feedback.TotalPrice); err != nil {
+	store, err := balancepkg.ForEnvironment(s.balanceStore, int32(sd.coinType), int32(sd.coinEnvironment))
+	if err != nil {
+		log.Printf("external deduction environment: %v", err)
+		return
+	}
+	if _, err := store.Deduct(context.Background(), sd.userID, feedback.TotalPrice); err != nil {
 		log.Printf("external deduction decr by: %v", err)
 		return
 	}
@@ -256,7 +338,37 @@ func (s *Server) executeExternalDeduction(sd scheduledDeduction) {
 	// Recursive feedback: if this Deduction also has feedback enabled, propagate
 	if s.feedbackEnabled {
 		for meterTypeInt, price := range feedback.Details {
-			s.storeFeedback(context.Background(), sd.externalRequestID, meterTypeInt, price)
+			s.storeFeedback(context.Background(), sd.externalRequestID, meterTypeInt, price, feedback.GetCoinType(), feedback.GetCoinEnvironment())
 		}
 	}
+}
+
+func dialPublicFeedback(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	if len(addresses) == 0 {
+		return nil, errors.New("feedback host has no addresses")
+	}
+	for _, item := range addresses {
+		if !publicFeedbackIP(item.IP) {
+			return nil, errors.New("feedback host resolves to a private address")
+		}
+	}
+	return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(addresses[0].IP.String(), port))
+}
+
+func publicFeedbackIP(ip net.IP) bool {
+	if ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return !(v4[0] == 0 || v4[0] == 100 && v4[1]&0xc0 == 64 || v4[0] == 192 && v4[1] == 0 && v4[2] == 0 || v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) || v4[0] >= 224)
+	}
+	return ip.To16() != nil
 }

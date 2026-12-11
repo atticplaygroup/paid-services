@@ -31,3 +31,12 @@ func NewStore(ctx context.Context, backend string, redisClient redis.UniversalCl
 		return nil, fmt.Errorf("unsupported balance backend: %s", backend)
 	}
 }
+
+// Single-environment Exchange deployments still use the environment-scoped
+// accounts table; an unspecified request targets their configured environment.
+func DefaultExchangeEnvironment(store Store, backend string, multi bool, coin, environment int32) (Store, error) {
+	if backend != BackendExchangeDB || multi || coin == 0 || environment == 0 {
+		return store, nil
+	}
+	return ForEnvironment(store, coin, environment)
+}

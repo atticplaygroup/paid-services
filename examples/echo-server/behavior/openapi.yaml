@@ -1,0 +1,30 @@
+openapi: 3.1.0
+info:
+  title: PAID Echo
+  version: "1"
+paths:
+  /echo:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, maxLength: 4096 }
+      responses:
+        "200":
+          description: Echoed message and provider metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, providerPrincipal, echoedAt]
+                properties:
+                  message: { type: string }
+                  providerPrincipal: { type: string }
+                  echoedAt: { type: string, format: date-time }
+        "400":
+          description: Invalid message

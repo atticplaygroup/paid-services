@@ -18,10 +18,11 @@ import (
 
 type Server struct {
 	pb.UnimplementedMeteredStorageServiceServer
-	config         *Config
-	redisStore     *store.ProtectedKvStore
-	s3Store        *store.ProtectedKvStore
-	ProtoValidator protovalidate.Validator
+	config          *Config
+	redisStore      *store.ProtectedKvStore
+	s3Store         *store.ProtectedKvStore
+	ProtoValidator  protovalidate.Validator
+	retentionSigner *retentionSigner
 }
 
 func (s *Server) GetProtectedStore(backend pb.StorageBackend) (*store.ProtectedKvStore, bool) {
@@ -42,6 +43,10 @@ func (s *Server) GetProtectedStore(backend pb.StorageBackend) (*store.ProtectedK
 }
 
 func NewServer(conf *Config) (*Server, error) {
+	signer, err := loadRetentionSigner(conf.RetentionCertFile, conf.RetentionKeyFile, conf.RetentionOrigins)
+	if err != nil {
+		return nil, err
+	}
 	redisAddress := fmt.Sprintf("%s:%d", conf.RedisHost, conf.RedisPort)
 	redisBackend, redisErr := store.NewRedisStore(redisAddress)
 	if redisErr != nil {
@@ -81,10 +86,11 @@ func NewServer(conf *Config) (*Server, error) {
 		log.Fatalf("initialize protovalidator: %v", err)
 	}
 	server := Server{
-		config:         conf,
-		redisStore:     redisStore,
-		s3Store:        s3Protected,
-		ProtoValidator: validator,
+		config:          conf,
+		redisStore:      redisStore,
+		s3Store:         s3Protected,
+		ProtoValidator:  validator,
+		retentionSigner: signer,
 	}
 	return &server, nil
 }

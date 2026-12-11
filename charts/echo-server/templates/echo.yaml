@@ -1,0 +1,33 @@
+{{- $name := printf "%s-echo" (default .Release.Name .Values.gateway.fullnameOverride | trunc 63 | trimSuffix "-") -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: {{ $name }} }
+  template:
+    metadata:
+      labels: { app: {{ $name }} }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: echo
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - { name: PROVIDER_PRINCIPAL, value: {{ required "providerPrincipal is required" .Values.providerPrincipal | quote }} }
+          ports:
+            - { name: http, containerPort: 3000 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector: { app: {{ $name }} }
+  ports:
+    - { name: http, port: 3000, targetPort: http }

@@ -1,0 +1,25 @@
+fullnameOverride: site-storage
+s3:
+  enabled: true
+  secure: false
+  accessKey: s3demo
+  secretKey: s3demoSecret
+  persistence: { enabled: false }
+redisAddress: site-storage-meter-redis:6379
+env:
+  # Mainnet financial component fixture only.
+  exposeCreditBalance: true
+  faucetMode: 'true'
+  accountDomains: [account.site-storage]
+meter:
+  fullnameOverride: site-storage-meter
+  redis: { enabled: true, host: site-storage-meter-redis }
+  account: { faucetMode: true, validCoinEnvironment: 1 }
+  priceSeed:
+    entries:
+      - key: p:s3
+        fields: { METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }
+      - key: p:3:1
+        fields: { METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0' }
+      - key: p:3:3
+        fields: { METER_TYPE_DURATION_MS: '0', METER_TYPE_INGRESS_BYTES: '0', METER_TYPE_EGRESS_BYTES: '0', METER_TYPE_GET: '0', METER_TYPE_SET: '0', METER_TYPE_PEAK_MEMORY_BYTES: '0' }

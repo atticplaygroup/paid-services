@@ -1,0 +1,38 @@
+{{- if and .Values.userServer.enabled .Values.userServer.meterEnabled .Values.meter.redis.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-redis
+spec:
+  selector: { app: {{ .Release.Name }}-redis }
+  ports:
+    - { name: redis, port: 6379, targetPort: redis }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-redis
+spec:
+  serviceName: {{ .Release.Name }}-redis
+  replicas: 1
+  selector:
+    matchLabels: { app: {{ .Release.Name }}-redis }
+  template:
+    metadata:
+      labels: { app: {{ .Release.Name }}-redis }
+    spec:
+      containers:
+        - name: redis
+          image: valkey/valkey:8-alpine
+          args: ["--appendonly", "yes"]
+          ports:
+            - { name: redis, containerPort: 6379 }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests: { storage: {{ .Values.meter.redis.storageSize | quote }} }
+{{- end }}

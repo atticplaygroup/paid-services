@@ -13,8 +13,10 @@ import (
 )
 
 type PostgresStore struct {
-	pool    *pgxpool.Pool
-	queries *db.Queries
+	pool        *pgxpool.Pool
+	queries     *db.Queries
+	coinType    int32
+	environment int32
 }
 
 const DefaultTTL = utils.AccountDefaultTtl
@@ -43,7 +45,15 @@ func (s *PostgresStore) Close() {
 }
 
 func (s *PostgresStore) Get(ctx context.Context, principal string) (int64, error) {
-	account, err := s.queries.QueryBalance(ctx, principal)
+	if s.environment != 0 {
+		var value int64
+		err := s.pool.QueryRow(ctx, `SELECT balance FROM accounts WHERE principal = $1 AND coin_type = $2 AND coin_environment = $3 AND expire_time > CURRENT_TIMESTAMP`, principal, s.coinType, s.environment).Scan(&value)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrNotFound
+		}
+		return value, err
+	}
+	account, err := s.queries.QueryBalance(ctx, db.QueryBalanceParams{Principal: principal})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
 	}
@@ -51,6 +61,15 @@ func (s *PostgresStore) Get(ctx context.Context, principal string) (int64, error
 }
 
 func (s *PostgresStore) Increment(ctx context.Context, principal string, amount int64) (int64, error) {
+	if s.environment != 0 {
+		var value int64
+		err := s.pool.QueryRow(ctx, `INSERT INTO accounts (principal, coin_type, coin_environment, balance, privilege, create_time, expire_time)
+			VALUES ($1, $2, $3, $4, 'user', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + $5::interval)
+			ON CONFLICT (principal, coin_type, coin_environment) DO UPDATE
+			SET balance = accounts.balance + EXCLUDED.balance, expire_time = GREATEST(accounts.expire_time, EXCLUDED.expire_time)
+			RETURNING balance`, principal, s.coinType, s.environment, amount, ttlInterval(DefaultTTL)).Scan(&value)
+		return value, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -58,7 +77,7 @@ func (s *PostgresStore) Increment(ctx context.Context, principal string, amount 
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	queries := db.New(tx)
-	accountID, err := queries.LockAccountByPrincipal(ctx, principal)
+	accountID, err := queries.LockAccountByPrincipal(ctx, db.LockAccountByPrincipalParams{Principal: principal})
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return 0, err
@@ -78,7 +97,7 @@ func (s *PostgresStore) Increment(ctx context.Context, principal string, amount 
 		return 0, err
 	}
 
-	finalAccount, err := queries.QueryBalance(ctx, principal)
+	finalAccount, err := queries.QueryBalance(ctx, db.QueryBalanceParams{Principal: principal})
 	if err != nil {
 		return 0, err
 	}
@@ -89,6 +108,14 @@ func (s *PostgresStore) Increment(ctx context.Context, principal string, amount 
 }
 
 func (s *PostgresStore) Deduct(ctx context.Context, principal string, amount int64) (int64, error) {
+	if s.environment != 0 {
+		var value int64
+		err := s.pool.QueryRow(ctx, `UPDATE accounts SET balance = balance - $4 WHERE principal = $1 AND coin_type = $2 AND coin_environment = $3 AND expire_time > CURRENT_TIMESTAMP AND balance >= $4 RETURNING balance`, principal, s.coinType, s.environment, amount).Scan(&value)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrNotFound
+		}
+		return value, err
+	}
 	balance, err := s.queries.DeductBalance(ctx, db.DeductBalanceParams{
 		BalanceChange: -amount,
 		Principal:     principal,
@@ -100,6 +127,10 @@ func (s *PostgresStore) Deduct(ctx context.Context, principal string, amount int
 }
 
 func (s *PostgresStore) RefreshTTL(ctx context.Context, principal string, ttl time.Duration) error {
+	if s.environment != 0 {
+		_, err := s.pool.Exec(ctx, `UPDATE accounts SET expire_time = CURRENT_TIMESTAMP + $4::interval WHERE principal = $1 AND coin_type = $2 AND coin_environment = $3 AND expire_time > CURRENT_TIMESTAMP`, principal, s.coinType, s.environment, ttlInterval(ttl))
+		return err
+	}
 	return s.queries.ExtendAccountExpiry(ctx, db.ExtendAccountExpiryParams{
 		Principal: principal,
 		Ttl:       ttlInterval(ttl),

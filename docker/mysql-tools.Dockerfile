@@ -1,4 +1,12 @@
+FROM golang:1.26-bookworm AS discovery
+WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
+COPY infrastructure/ ./infrastructure/
+RUN CGO_ENABLED=0 go build -o /index-client ./infrastructure/cmd/index-client
+
 FROM mysql:8.0.42-oraclelinux9
+COPY --from=discovery /index-client /usr/local/bin/index-client
 
 USER root
 RUN rm -f /etc/yum.repos.d/mysql-community*.repo && microdnf install -y jq util-linux python3-pip && microdnf clean all && pip3 install --no-cache-dir awscli==1.42.30

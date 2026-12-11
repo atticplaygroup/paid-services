@@ -39,6 +39,9 @@ const (
 	// AccountServiceGetBalanceProcedure is the fully-qualified name of the AccountService's GetBalance
 	// RPC.
 	AccountServiceGetBalanceProcedure = "/account.v1.AccountService/GetBalance"
+	// AccountServiceGetMarginProcedure is the fully-qualified name of the AccountService's GetMargin
+	// RPC.
+	AccountServiceGetMarginProcedure = "/account.v1.AccountService/GetMargin"
 	// AccountServiceGetAccountProcedure is the fully-qualified name of the AccountService's GetAccount
 	// RPC.
 	AccountServiceGetAccountProcedure = "/account.v1.AccountService/GetAccount"
@@ -54,6 +57,7 @@ const (
 type AccountServiceClient interface {
 	DepositOrCreateAccount(context.Context, *connect.Request[v1.DepositOrCreateAccountRequest]) (*connect.Response[v1.DepositOrCreateAccountResponse], error)
 	GetBalance(context.Context, *connect.Request[v1.GetBalanceRequest]) (*connect.Response[v1.GetBalanceResponse], error)
+	GetMargin(context.Context, *connect.Request[v1.GetMarginRequest]) (*connect.Response[v1.GetMarginResponse], error)
 	GetAccount(context.Context, *connect.Request[v1.GetAccountRequest]) (*connect.Response[v1.GetAccountResponse], error)
 	CreditBalance(context.Context, *connect.Request[v1.CreditBalanceRequest]) (*connect.Response[v1.CreditBalanceResponse], error)
 	GetMeterFeedback(context.Context, *connect.Request[v1.GetMeterFeedbackRequest]) (*connect.Response[v1.GetMeterFeedbackResponse], error)
@@ -82,6 +86,12 @@ func NewAccountServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(accountServiceMethods.ByName("GetBalance")),
 			connect.WithClientOptions(opts...),
 		),
+		getMargin: connect.NewClient[v1.GetMarginRequest, v1.GetMarginResponse](
+			httpClient,
+			baseURL+AccountServiceGetMarginProcedure,
+			connect.WithSchema(accountServiceMethods.ByName("GetMargin")),
+			connect.WithClientOptions(opts...),
+		),
 		getAccount: connect.NewClient[v1.GetAccountRequest, v1.GetAccountResponse](
 			httpClient,
 			baseURL+AccountServiceGetAccountProcedure,
@@ -107,6 +117,7 @@ func NewAccountServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 type accountServiceClient struct {
 	depositOrCreateAccount *connect.Client[v1.DepositOrCreateAccountRequest, v1.DepositOrCreateAccountResponse]
 	getBalance             *connect.Client[v1.GetBalanceRequest, v1.GetBalanceResponse]
+	getMargin              *connect.Client[v1.GetMarginRequest, v1.GetMarginResponse]
 	getAccount             *connect.Client[v1.GetAccountRequest, v1.GetAccountResponse]
 	creditBalance          *connect.Client[v1.CreditBalanceRequest, v1.CreditBalanceResponse]
 	getMeterFeedback       *connect.Client[v1.GetMeterFeedbackRequest, v1.GetMeterFeedbackResponse]
@@ -120,6 +131,11 @@ func (c *accountServiceClient) DepositOrCreateAccount(ctx context.Context, req *
 // GetBalance calls account.v1.AccountService.GetBalance.
 func (c *accountServiceClient) GetBalance(ctx context.Context, req *connect.Request[v1.GetBalanceRequest]) (*connect.Response[v1.GetBalanceResponse], error) {
 	return c.getBalance.CallUnary(ctx, req)
+}
+
+// GetMargin calls account.v1.AccountService.GetMargin.
+func (c *accountServiceClient) GetMargin(ctx context.Context, req *connect.Request[v1.GetMarginRequest]) (*connect.Response[v1.GetMarginResponse], error) {
+	return c.getMargin.CallUnary(ctx, req)
 }
 
 // GetAccount calls account.v1.AccountService.GetAccount.
@@ -141,6 +157,7 @@ func (c *accountServiceClient) GetMeterFeedback(ctx context.Context, req *connec
 type AccountServiceHandler interface {
 	DepositOrCreateAccount(context.Context, *connect.Request[v1.DepositOrCreateAccountRequest]) (*connect.Response[v1.DepositOrCreateAccountResponse], error)
 	GetBalance(context.Context, *connect.Request[v1.GetBalanceRequest]) (*connect.Response[v1.GetBalanceResponse], error)
+	GetMargin(context.Context, *connect.Request[v1.GetMarginRequest]) (*connect.Response[v1.GetMarginResponse], error)
 	GetAccount(context.Context, *connect.Request[v1.GetAccountRequest]) (*connect.Response[v1.GetAccountResponse], error)
 	CreditBalance(context.Context, *connect.Request[v1.CreditBalanceRequest]) (*connect.Response[v1.CreditBalanceResponse], error)
 	GetMeterFeedback(context.Context, *connect.Request[v1.GetMeterFeedbackRequest]) (*connect.Response[v1.GetMeterFeedbackResponse], error)
@@ -163,6 +180,12 @@ func NewAccountServiceHandler(svc AccountServiceHandler, opts ...connect.Handler
 		AccountServiceGetBalanceProcedure,
 		svc.GetBalance,
 		connect.WithSchema(accountServiceMethods.ByName("GetBalance")),
+		connect.WithHandlerOptions(opts...),
+	)
+	accountServiceGetMarginHandler := connect.NewUnaryHandler(
+		AccountServiceGetMarginProcedure,
+		svc.GetMargin,
+		connect.WithSchema(accountServiceMethods.ByName("GetMargin")),
 		connect.WithHandlerOptions(opts...),
 	)
 	accountServiceGetAccountHandler := connect.NewUnaryHandler(
@@ -189,6 +212,8 @@ func NewAccountServiceHandler(svc AccountServiceHandler, opts ...connect.Handler
 			accountServiceDepositOrCreateAccountHandler.ServeHTTP(w, r)
 		case AccountServiceGetBalanceProcedure:
 			accountServiceGetBalanceHandler.ServeHTTP(w, r)
+		case AccountServiceGetMarginProcedure:
+			accountServiceGetMarginHandler.ServeHTTP(w, r)
 		case AccountServiceGetAccountProcedure:
 			accountServiceGetAccountHandler.ServeHTTP(w, r)
 		case AccountServiceCreditBalanceProcedure:
@@ -210,6 +235,10 @@ func (UnimplementedAccountServiceHandler) DepositOrCreateAccount(context.Context
 
 func (UnimplementedAccountServiceHandler) GetBalance(context.Context, *connect.Request[v1.GetBalanceRequest]) (*connect.Response[v1.GetBalanceResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("account.v1.AccountService.GetBalance is not implemented"))
+}
+
+func (UnimplementedAccountServiceHandler) GetMargin(context.Context, *connect.Request[v1.GetMarginRequest]) (*connect.Response[v1.GetMarginResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("account.v1.AccountService.GetMargin is not implemented"))
 }
 
 func (UnimplementedAccountServiceHandler) GetAccount(context.Context, *connect.Request[v1.GetAccountRequest]) (*connect.Response[v1.GetAccountResponse], error) {

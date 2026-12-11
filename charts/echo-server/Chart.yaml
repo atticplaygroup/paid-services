@@ -1,0 +1,11 @@
+apiVersion: v2
+name: echo-server
+description: Echo pApp provider with PAID authentication and metering
+type: application
+version: 0.1.0
+appVersion: "main"
+dependencies:
+  - name: index
+    alias: gateway
+    version: 0.1.0
+    repository: file://../index

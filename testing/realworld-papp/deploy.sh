@@ -4,6 +4,7 @@ cd "$(dirname "$0")/../.."
 source testing/shared/image-env.sh
 : "${CLUSTER_NAME:?}" "${KUBECONFIG:?}"
 if [[ ${1:-} != --reuse-routing ]]; then bash testing/routing/deploy.sh; fi
+if [[ ${PAPP_BROWSER:-chrome} == chrome ]]; then bash testing/realworld-papp/deploy-gateway.sh; fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for image in "$IMAGE_PREFIX/realworld-papp:$IMAGE_TAG" "$IMAGE_PREFIX/mysql-tools:$IMAGE_TAG" "$IMAGE_PREFIX/infrastructure:$IMAGE_TAG" envoyproxy/envoy:v1.38.3; do
@@ -56,7 +57,6 @@ containers=[j['spec']['jobTemplate']['spec']['template']['spec']['containers'][0
 spec=jobs[0]['spec']['jobTemplate']['spec']['template']['spec']
 c=containers[0]
 env={e['name']:e for container in containers for e in container.get('env',[])}
-env['HTTP_PROXY']={'name':'HTTP_PROXY','value':'http://puller-outproxy.puller-ns.svc.cluster.local:9090'}
 c['env']=list(env.values())
 c['command']=['bash','-uc','while true; do /usr/local/bin/sync.sh && IMPORT_MODE=follow /usr/local/bin/import.sh; sleep 3; done']
 spec['restartPolicy']='Always'

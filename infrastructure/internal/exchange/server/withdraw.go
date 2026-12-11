@@ -24,7 +24,11 @@ func (s *Server) CreateWithdraw(
 	req := connectReq.Msg
 	// TODO: change priority fee mechanism to second price
 	// TODO: meter usage and deduct in Deduction
-	chainAddressBytes, err := hex.DecodeString(req.GetWithdrawal().GetAddressTo()[2:])
+	address := req.GetWithdrawal().GetAddressTo()
+	if len(address) != 66 || address[:2] != "0x" {
+		return nil, status.Error(codes.InvalidArgument, "invalid withdrawal address")
+	}
+	chainAddressBytes, err := hex.DecodeString(address[2:])
 	if err != nil || len(chainAddressBytes) != 32 {
 		return nil, status.Errorf(
 			codes.InvalidArgument,
@@ -39,6 +43,17 @@ func (s *Server) CreateWithdraw(
 			"session",
 		)
 	}
+	coin := req.GetWithdrawal().GetCoinType()
+	if coin == pb.CoinType_COIN_TYPE_UNSPECIFIED {
+		coin = pb.CoinType_COIN_TYPE_SUI
+	}
+	if coin != pb.CoinType_COIN_TYPE_SUI {
+		return nil, status.Error(codes.InvalidArgument, "unsupported coin type")
+	}
+	environment := s.resolveEnvironment(req.GetWithdrawal().GetCoinEnvironment())
+	if _, err := s.clientForEnvironment(environment); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
 	withdrawal, err := s.store.WithdrawTx(ctx, store.WithdrawTxParams{
 		WithdrawAll: req.GetWithdrawAll(),
 		StartWithdrawalParams: db.StartWithdrawalParams{
@@ -46,6 +61,8 @@ func (s *Server) CreateWithdraw(
 			WithdrawAddress: chainAddressBytes,
 			Amount:          req.GetWithdrawal().GetAmount(),
 			PriorityFee:     req.GetWithdrawal().GetPriorityFee(),
+			CoinType:        int32(coin),
+			CoinEnvironment: int32(environment),
 		},
 	})
 	if err != nil {
@@ -56,11 +73,13 @@ func (s *Server) CreateWithdraw(
 	}
 	return connect.NewResponse(&pb.CreateWithdrawResponse{
 		Withdrawal: &pb.Withdrawal{
-			Owner:        session.UserId,
-			WithdrawalId: withdrawal.WithdrawalID,
-			AddressTo:    req.GetWithdrawal().GetAddressTo(),
-			Amount:       withdrawal.Amount,
-			PriorityFee:  withdrawal.PriorityFee,
+			Owner:           session.UserId,
+			WithdrawalId:    withdrawal.WithdrawalID,
+			AddressTo:       req.GetWithdrawal().GetAddressTo(),
+			Amount:          withdrawal.Amount,
+			PriorityFee:     withdrawal.PriorityFee,
+			CoinType:        coin,
+			CoinEnvironment: environment,
 		},
 	}), nil
 }
@@ -77,6 +96,11 @@ func (s *Server) BatchProcessWithdraws(
 			s.config.WithdrawRecipientCount,
 		)
 	}
+	environment := s.resolveEnvironment(req.GetCoinEnvironment())
+	client, err := s.clientForEnvironment(environment)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
 
 	tx, err := s.store.GetConn().Begin(ctx)
 	if err != nil {
@@ -89,7 +113,7 @@ func (s *Server) BatchProcessWithdraws(
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	qtx := s.store.WithTx(tx)
 	withdrawals, err := qtx.SelectCandidateWithdrawals(
-		ctx, int32(req.GetLimit()))
+		ctx, db.SelectCandidateWithdrawalsParams{RetrieveCount: req.GetLimit(), CoinEnvironment: int32(environment)})
 	if err != nil {
 		return nil, status.Errorf(
 			codes.Internal,
@@ -113,7 +137,7 @@ func (s *Server) BatchProcessWithdraws(
 		withdrawIds = append(withdrawIds, withdrawal.WithdrawalID)
 		totalPriorityFee += withdrawal.PriorityFee
 	}
-	suiTx, err := s.paymentClient.PrepareWithdrawTransaction(ctx, transferInfo, uint64(totalPriorityFee))
+	suiTx, err := client.PrepareWithdrawTransaction(ctx, transferInfo, uint64(totalPriorityFee))
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +148,7 @@ func (s *Server) BatchProcessWithdraws(
 			TransactionBcsTypeName: suiTx.Transaction.GetBcs().GetName(),
 			TransactionBcsBytes:    suiTx.Transaction.GetBcs().GetValue(),
 			TotalPriorityFee:       totalPriorityFee,
+			CoinEnvironment:        int32(environment),
 		})
 	if err != nil {
 		return nil, fmt.Errorf("set withdrawal batch: %w", err)
@@ -147,7 +172,7 @@ func (s *Server) BatchProcessWithdraws(
 		return nil, fmt.Errorf("commit database change: %w", err)
 	}
 
-	digest, err := s.paymentClient.Withdraw(ctx, suiTx)
+	digest, err := client.Withdraw(ctx, suiTx)
 	if err != nil {
 		// Users will lose money here, and it has a much higher risk than db connection which is in
 		// control of the exchange operator. But we argue here that this is still not a big problem
@@ -161,7 +186,7 @@ func (s *Server) BatchProcessWithdraws(
 			err,
 		)
 	}
-	return connect.NewResponse(&pb.BatchProcessWithdrawsResponse{Digest: digest}), nil
+	return connect.NewResponse(&pb.BatchProcessWithdrawsResponse{Digest: digest, BatchSize: int64(len(withdrawals))}), nil
 }
 
 func (s *Server) BatchMarkWithdraws(
@@ -198,7 +223,12 @@ func (s *Server) BatchMarkWithdraws(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			transactionStatus, err := s.paymentClient.CheckTransactionStatus(
+			client, err := s.clientForEnvironment(pb.CoinEnvironment(withdraw.CoinEnvironment))
+			if err != nil {
+				slog.ErrorContext(ctx, "withdrawal payment client unavailable", "error", err)
+				return
+			}
+			transactionStatus, err := client.CheckTransactionStatus(
 				ctx,
 				withdraw.TransactionDigest,
 			)

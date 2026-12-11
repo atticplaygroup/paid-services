@@ -2,6 +2,20 @@
 # Download artifacts independently of MySQL. Only atomic directory renames
 # expose completed downloads to restore/replay consumers.
 set -euo pipefail
+
+if [[ -n "${INDEX_CLIENT_CONFIG:-}" ]]; then
+  resolved=$(env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy -u SSL_CERT_FILE index-client resolve)
+  case "$resolved" in
+    https://*) OCI_ADDRESS=${resolved#https://}; OCI_PLAIN_HTTP=false ;;
+    http://*) OCI_ADDRESS=${resolved#http://}; OCI_PLAIN_HTTP=true ;;
+    *) echo 'discovery returned an invalid OCI origin' >&2; exit 1 ;;
+  esac
+fi
+
+oras_transport=()
+if [[ ${OCI_PLAIN_HTTP:-true} == true ]]; then
+  oras_transport+=(--plain-http)
+fi
 aws_s3() {
   local args=(--region "${AWS_REGION:-us-east-1}")
   [[ -z "${S3_ENDPOINT:-}" ]] || args+=(--endpoint-url "$S3_ENDPOINT")
@@ -23,7 +37,7 @@ s3_upload_artifact() {
   local repo=$1 tag=$2 kind=$3 key=$4 destination=$5
   local prefix="${S3_PREFIX:-mysql}/${kind}s/$key"
   local manifest="$stage/$kind-manifest.json"
-  oras manifest fetch --plain-http "$OCI_ADDRESS/$repo:$tag" > "$manifest"
+  oras manifest fetch "${oras_transport[@]}" "$OCI_ADDRESS/$repo:$tag" > "$manifest"
   mkdir -p "$stage/$kind"
   artifact_layers "$manifest" "$kind" > "$stage/layers.tsv"
   while IFS=$'\t' read -r digest size filename; do
@@ -43,7 +57,7 @@ s3_upload_artifact() {
     mkfifo "$stage/hash-pipe"
     sha256sum < "$stage/hash-pipe" > "$stage/hash" &
     hash_pid=$!
-    if ! oras blob fetch --plain-http --output - "$OCI_ADDRESS/$repo@$digest" |
+    if ! oras blob fetch "${oras_transport[@]}" --output - "$OCI_ADDRESS/$repo@$digest" |
         tee "$stage/hash-pipe" |
         s3 cp - "s3://$S3_BUCKET/$object_key" --expected-size "$size" --only-show-errors; then
       wait "$hash_pid" || true
@@ -82,9 +96,9 @@ stage=$(mktemp -d "$OUTPUT_DIR/.staging/pull.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 if [[ -n "${MANIFEST_REPO:-}" ]]; then
   : "${APPLICATION:?}"
-  tag=$(oras repo tags --plain-http "$OCI_ADDRESS/$MANIFEST_REPO" | awk '/^[0-9]{23}$/' | sort | tail -n 1)
+  tag=$(oras repo tags "${oras_transport[@]}" "$OCI_ADDRESS/$MANIFEST_REPO" | awk '/^[0-9]{23}$/' | sort | tail -n 1)
   [[ -n "$tag" ]] || { echo 'no timestamp-tagged application manifests found' >&2; exit 1; }
-  oras pull --plain-http "$OCI_ADDRESS/$MANIFEST_REPO:$tag" -o "$stage/manifest"
+  oras pull "${oras_transport[@]}" "$OCI_ADDRESS/$MANIFEST_REPO:$tag" -o "$stage/manifest"
   yq -o=json '.' "$stage/manifest/application-manifest.yaml" > "$stage/manifest.json"
   jq -e --arg application "$APPLICATION" --arg tag "$tag" --arg owner "${APPLICATION_OWNER:-}" '
     .version == "v1" and .application == $application and .tag == $tag and
@@ -116,7 +130,7 @@ for kind in baseline delta; do
   : "${repo:?repository required}"
   [[ "$tag" =~ ^[0-9]{23}$ && "$repo" =~ ^[a-z0-9][a-z0-9._/-]*$ ]] || { echo 'invalid artifact reference' >&2; exit 1; }
   # A new state tag can reuse the same artifact. Store its files only once.
-  digest=$(oras resolve --plain-http "$OCI_ADDRESS/$repo:$tag")
+  digest=$(oras resolve "${oras_transport[@]}" "$OCI_ADDRESS/$repo:$tag")
   storage_id=$(printf '%s\n' "$STORAGE_MODE" "${S3_BUCKET:-}" "${S3_PREFIX:-}" "${S3_ENDPOINT:-}" "$repo" "$digest" | sha256sum | cut -c1-16)
   key="$tag-$storage_id"
   destination=$(find "$OUTPUT_DIR/$collection" -mindepth 1 -maxdepth 1 -type d -name "*-$storage_id" | sort | head -n 1)
@@ -130,7 +144,7 @@ for kind in baseline delta; do
           then . else error("invalid delta coverage") end
         ' "$stage/database.json" > "$stage/coverage.json"
       else
-      oras manifest fetch --plain-http "$OCI_ADDRESS/$repo:$tag" > "$stage/delta-descriptor.json"
+      oras manifest fetch "${oras_transport[@]}" "$OCI_ADDRESS/$repo:$tag" > "$stage/delta-descriptor.json"
       jq -e '
         .annotations as $a |
         {gtid_start:$a["org.paid.mysql.gtid-start"],gtid_end:$a["org.paid.mysql.gtid-end"],
@@ -143,14 +157,14 @@ for kind in baseline delta; do
     if [[ "$STORAGE_MODE" == s3 ]]; then
       s3_upload_artifact "$repo" "$tag" "$kind" "$key" "$destination"
     elif [[ "$kind" == delta ]]; then
-      oras manifest fetch --plain-http "$OCI_ADDRESS/$repo:$tag" > "$stage/delta-manifest.json"
+      oras manifest fetch "${oras_transport[@]}" "$OCI_ADDRESS/$repo:$tag" > "$stage/delta-manifest.json"
       mkdir -p "$stage/delta/delta"
       artifact_layers "$stage/delta-manifest.json" delta > "$stage/delta/layers.tsv"
       while IFS=$'\t' read -r digest size filename; do
         [[ "$filename" =~ ^delta/[^/]+\.[0-9]+$ ]] || { echo 'invalid binlog filename' >&2; exit 1; }
         stored="$OUTPUT_DIR/.files/${digest#sha256:}"
         if [[ ! -f "$stored" ]]; then
-          oras blob fetch --plain-http --output "$stage/file" "$OCI_ADDRESS/$repo@$digest"
+          oras blob fetch "${oras_transport[@]}" --output "$stage/file" "$OCI_ADDRESS/$repo@$digest"
           [[ "$(sha256sum "$stage/file" | cut -d ' ' -f 1)" == "${digest#sha256:}" ]] || { echo 'OCI binlog digest mismatch' >&2; exit 1; }
           mv "$stage/file" "$stored"
         fi
@@ -159,7 +173,7 @@ for kind in baseline delta; do
       cp "$stage/coverage.json" "$stage/delta/coverage.json"
       mv "$stage/delta" "$destination"
     else
-      oras pull --plain-http "$OCI_ADDRESS/$repo:$tag" -o "$stage/$kind"
+      oras pull "${oras_transport[@]}" "$OCI_ADDRESS/$repo:$tag" -o "$stage/$kind"
       if [[ "$kind" == baseline ]]; then
         [[ -f "$stage/$kind/baseline/@.done.json" && -f "$stage/$kind/baseline/@.json" ]] || { echo 'incomplete baseline dump' >&2; exit 1; }
       else

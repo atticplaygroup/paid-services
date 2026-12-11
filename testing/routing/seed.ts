@@ -29,7 +29,7 @@ const collection = { owner, name: "routing-files", tag: "v1" }
 await publish(variantClient, owner, functionality.variant.name, "v1", { "behavior.json": encode({ behavior: functionality.behavior }), "variant.json": encode(collection), "variant.md": new Uint8Array(await Bun.file("routing/functionalities/oci/variant/variant.md").arrayBuffer()) })
 const deadLow = "http://dead-low-envoy.dead-low-ns.svc.cluster.local:8080"
 const deadHigh = "http://dead-high-envoy.dead-high-ns.svc.cluster.local:8080"
-const provider = (origin: string, principal: string) => ({ origin, principal, coinType: 1, coinEnvironment: 4, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 3600000).toISOString() })
+const provider = (origin: string, principal: string) => ({ origin, principal, coinType: 1, coinEnvironment: 1, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 3600000).toISOString() })
 for (const [key, origin] of [[await generateKeyPair("ES256"), deadLow], [variantKey, oci], [await generateKeyPair("ES256"), deadHigh]] as const) {
   await fund(key, index)
   const ad = await signAdvertisement(key, { functionality, providers: [provider(origin, await principal(key))] })

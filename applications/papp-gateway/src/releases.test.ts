@@ -6,6 +6,7 @@ import { signManifest, publishManifest } from "../../../proposer/app-packer/papp
 import { releaseTag, signReleaseVariant, variantKey } from "../../papp-sdk/src/variant.ts"
 import { loadLatestRelease } from "./releases.ts"
 import { createGateway } from "./server.ts"
+import { UserServerSessionError } from "../../papp-sdk/src/transport.ts"
 
 async function fixture() {
   const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
@@ -82,6 +83,20 @@ test("fall back across providers and invalid newer releases, excluding expired p
     return path.endsWith("/GetProtectedValueAnchor") ? Response.json({ anchor: valid.anchor }) : new Response(valid.bytes)
   })
   expect(result.manifest.version).toBe(1)
+})
+test("session and approval errors survive release discovery and provider fallback", async () => {
+  const { id, manifest, key } = await fixture()
+  const entry = await record(manifest, key)
+  for (const code of ["SIGN_IN_REQUIRED", "APPROVAL_REQUIRED"] as const) {
+    const error = new UserServerSessionError(code, "https://config.paid.test")
+    await expect(loadLatestRelease(id, ["https://index.test"], (async () => { throw error }) as typeof fetch)).rejects.toBe(error)
+    for (const failingPath of ["/GetProtectedValueAnchor", `/applications/user/public/value/${entry.cid}`]) {
+      await expect(loadLatestRelease(id, ["https://index.test"], indexFetch(id, [entry.ad]), async (_origin, path) => {
+        if (path.endsWith(failingPath)) throw error
+        return Response.json({ anchor: entry.anchor })
+      })).rejects.toBe(error)
+    }
+  }
 })
 test("a generic gateway redirects and bootstraps an app it has never seen", async () => {
   const { id } = await fixture()

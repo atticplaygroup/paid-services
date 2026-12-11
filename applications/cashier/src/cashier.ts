@@ -5,7 +5,7 @@ import { fromJson } from "@bufbuild/protobuf"
 import * as dpop from "dpop"
 import { Ed25519Keypair } from "@mysten/sui/keypairs/ed25519"
 import { SuiGrpcClient } from "@mysten/sui/grpc"
-import { requestSuiFromFaucetV2 } from "@mysten/sui/faucet"
+import { requestSuiFromFaucetV2, requestSuiFromFaucetV3 } from "@mysten/sui/faucet"
 import { Transaction } from "@mysten/sui/transactions"
 import { verifyPersonalMessageSignature } from "@mysten/sui/verify"
 import type { CashierConfig, PaymentConfig } from "./config.js"
@@ -13,6 +13,7 @@ import { bytesToHex, base64UrlDecode, dpopSeed, importDpopSeed, normalizeHtu, pr
 import {
   AccountService,
   GetBalanceRequestSchema,
+  GetMarginRequestSchema,
   DepositOrCreateAccountRequestSchema,
 } from "./proto/gen/es/account/v1/account_pb.js"
 import {
@@ -25,6 +26,8 @@ import {
   PaymentCoinSchema,
   PaymentEnvironment,
   PaymentEnvironmentSchema,
+  CoinEnvironment,
+  CoinType,
 } from "./proto/gen/es/exchange/v1/exchange_pb.js"
 import {
   GetAccessTokenResponseSchema,
@@ -57,6 +60,7 @@ export type SuiClientLike = {
 
 export interface CashierDeps {
   onProviderDeposit?: (event: { provider: string; amount: bigint }) => void | Promise<void>
+  providerDepositLimit?: () => bigint | Promise<bigint>
   fetch?: FetchLike
   suiClientFactory?: (payment: PaymentConfig) => SuiClientLike
   faucetRequest?: (payment: PaymentConfig, recipient: string) => Promise<unknown>
@@ -64,6 +68,27 @@ export interface CashierDeps {
 }
 
 export class FaucetNotImplementedError extends Error {}
+
+// User-server profiles have separate Cashier instances but share a Sui wallet.
+// Serialize funding so concurrent transactions cannot select the same gas object.
+const walletQueues = new Map<string, Promise<void>>()
+
+function coinEnvironment(payment: PaymentConfig): CoinEnvironment {
+  switch (payment.paymentEnvironment) {
+    case PaymentEnvironment.MAINNET: return CoinEnvironment.MAINNET
+    case PaymentEnvironment.DEVNET: return CoinEnvironment.DEVNET
+    case PaymentEnvironment.TESTNET: return CoinEnvironment.TESTNET
+    case PaymentEnvironment.LOCALNET: return CoinEnvironment.LOCALNET
+    default: throw new Error("unsupported payment environment")
+  }
+}
+
+function marketCondition(payment: PaymentConfig): string {
+  const environment = coinEnvironment(payment)
+  const tier = environment === CoinEnvironment.DEVNET ? "devnet" : environment === CoinEnvironment.TESTNET ? "testnet" : environment === CoinEnvironment.MAINNET ? "mainnet" : undefined
+  if (!tier) throw new Error("localnet is not a multi-environment payment tier")
+  return JSON.stringify({ coinType: "COIN_TYPE_SUI", [tier]: { enabled: true, priceConditions: [1, 2, 3, 4, 5, 6, 7].map(meterType => ({ meterType, useMarketPrice: true })) } })
+}
 
 export class Cashier implements CashierServiceImplementation {
   readonly #config: CashierConfig
@@ -104,13 +129,13 @@ export class Cashier implements CashierServiceImplementation {
     return providerId(thumbprintFromJwk({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y }))
   }
 
-  async #accountBalance(hostname: string, account: { masterSecret: Uint8Array }, routeHtu: string): Promise<bigint> {
+  async #accountBalance(hostname: string, account: { masterSecret: Uint8Array }, routeHtu: string, payment?: PaymentConfig): Promise<bigint> {
     const client = this.#accountClient(hostname)
     const keypair = await this.#keypair(account, hostname)
     const principal = await this.#principal(keypair)
     const proof = await dpop.generateProof(keypair, normalizeHtu(routeHtu), "POST")
     try {
-      const response = await client.getBalance(create(GetBalanceRequestSchema, {}), {
+      const response = await client.getBalance(create(GetBalanceRequestSchema, payment ? { coinType: CoinType.SUI, coinEnvironment: coinEnvironment(payment) } : {}), {
         headers: {
           Authorization: `Bearer ${proof}`,
           "x-request-id": crypto.randomUUID(),
@@ -124,6 +149,17 @@ export class Cashier implements CashierServiceImplementation {
       if (error instanceof Error && (error.message.includes("account not found") || error.message.includes("balance not found"))) return 0n
       throw error
     }
+  }
+
+  async #providerMargin(hostname: string, account: { masterSecret: Uint8Array }, payment: PaymentConfig): Promise<bigint> {
+    const url = `${this.#serviceOrigin(hostname)}/account.v1.AccountService/GetMargin`
+    const keypair = await this.#keypair(account, hostname)
+    const proof = await dpop.generateProof(keypair, normalizeHtu(url), "POST")
+    const response = await this.#accountClient(hostname).getMargin(create(GetMarginRequestSchema, { coinType: CoinType.SUI, coinEnvironment: coinEnvironment(payment) }), {
+      headers: { Authorization: `Bearer ${proof}`, "x-request-id": crypto.randomUUID(), "x-user-id": await this.#principal(keypair) },
+    })
+    if (response.margin < 0n) throw new Error("provider margin is negative")
+    return response.margin
   }
 
   async #providerManifest(manifestOrigin: string) {
@@ -200,6 +236,16 @@ export class Cashier implements CashierServiceImplementation {
     return hostname.includes(":") ? new URL(`http://${hostname}`).hostname : hostname
   }
 
+  async getFeedbackAccess(providerOrigin: string, principal: string) {
+    const provider = new URL(providerOrigin)
+    const hostname = provider.hostname
+    const origin = provider.origin
+    const url = new URL("/account.v1.AccountService/GetMeterFeedback", origin).href
+    const keypair = await this.#keypair(this.#account(principal), hostname)
+    const proof = await dpop.generateProof(keypair, normalizeHtu(url), "POST")
+    return { origin, proof }
+  }
+
   async getAccessToken(request: { htu: string; htm: string; preferredPaymentCoin: PaymentCoin; preferredPaymentEnvironment: PaymentEnvironment }, principal: string) {
     const account = this.#account(principal)
     const htu = new URL(request.htu)
@@ -207,6 +253,11 @@ export class Cashier implements CashierServiceImplementation {
     const hostname = this.#keyHostname(htu.host)
     const keypair = await this.#keypair(account, hostname)
     const providerBalanceHtu = `${this.#serviceOrigin(hostname)}/account.v1.AccountService/GetBalance`
+    if (this.#config.multiEnvironment) {
+      await this.#topUpEnvironments(manifestOrigin, hostname, account, providerBalanceHtu)
+      const proof = await dpop.generateProof(keypair, normalizeHtu(request.htu), request.htm)
+      return create(GetAccessTokenResponseSchema, { accessToken: proof })
+    }
     if (await this.#accountBalance(hostname, account, providerBalanceHtu) > 0n) {
       const proof = await dpop.generateProof(keypair, normalizeHtu(request.htu), request.htm)
       return create(GetAccessTokenResponseSchema, { accessToken: proof })
@@ -218,14 +269,73 @@ export class Cashier implements CashierServiceImplementation {
     const exchangeHostname = new URL(exchangeOrigin).hostname
     const exchangeAccount = { masterSecret: account.masterSecret }
     const exchangeBalanceHtu = `${this.#serviceOrigin(exchangeHostname)}/account.v1.AccountService/GetBalance`
-    if (await this.#accountBalance(exchangeHostname, exchangeAccount, exchangeBalanceHtu) > 0n) {
-      await this.#buyAndDeposit(verified.manifest.id, hostname, exchangeOrigin, exchangeAccount, payment)
-    } else {
-      await this.#depositToExchange(exchangeOrigin, exchangeAccount, payment)
-      await this.#buyAndDeposit(verified.manifest.id, hostname, exchangeOrigin, exchangeAccount, payment)
+    const address = Ed25519Keypair.deriveKeypair(payment.mnemonic).toSuiAddress()
+    const walletKey = `${payment.paymentEnvironment}:${address}`
+    const previous = walletQueues.get(walletKey) ?? Promise.resolve()
+    const funding = previous.then(async () => {
+      const providerBalance = await this.#accountBalance(hostname, account, providerBalanceHtu)
+      if (providerBalance > 0n) return
+      const minimum = 1n - providerBalance
+      if (minimum > this.#config.defaultProviderDepositAmount) {
+        throw new Error("Provider debt exceeds the configured top-up amount")
+      }
+      if (await this.#accountBalance(exchangeHostname, exchangeAccount, exchangeBalanceHtu, payment) < minimum) {
+        await this.#depositToExchange(exchangeOrigin, exchangeAccount, payment)
+      }
+      await this.#buyAndDeposit(verified.manifest.id, hostname, exchangeOrigin, exchangeAccount, minimum, payment)
+      if (providerBalance < 0n && await this.#accountBalance(hostname, account, providerBalanceHtu) <= 0n) {
+        throw new Error("Provider balance is still negative or zero after top-up")
+      }
+    })
+    const settled = funding.catch(() => {})
+    walletQueues.set(walletKey, settled)
+    try {
+      await funding
+    } finally {
+      if (walletQueues.get(walletKey) === settled) walletQueues.delete(walletKey)
     }
     const proof = await dpop.generateProof(keypair, normalizeHtu(request.htu), request.htm)
     return create(GetAccessTokenResponseSchema, { accessToken: proof })
+  }
+
+  async #topUpEnvironments(manifestOrigin: string, hostname: string, account: { masterSecret: Uint8Array; payments: PaymentConfig[] }, balanceHtu: string) {
+    const verified = await this.#verifyManifest(manifestOrigin)
+    for (const payment of account.payments) {
+      if (payment.paymentEnvironment === PaymentEnvironment.LOCALNET) continue
+      if (!verified.exchanges.some(exchange => exchange.paymentCoin === payment.paymentCoin && exchange.paymentEnvironment === payment.paymentEnvironment)) continue
+      const margin = await this.#providerMargin(hostname, account, payment)
+      const desired = margin + (this.#config.providerMargin ?? this.#config.defaultProviderDepositAmount)
+      const cap = this.#config.providerBalanceCap ?? this.#config.defaultProviderDepositAmount
+      const target = desired < cap ? desired : cap
+      const exchange = this.#chooseExchange(verified.exchanges, payment.paymentCoin, payment.paymentEnvironment, { payments: [payment] })
+      const exchangeHostname = new URL(exchange.origin).hostname
+      const walletAddress = Ed25519Keypair.deriveKeypair(payment.mnemonic).toSuiAddress()
+      const queueKey = `${payment.paymentEnvironment}:${walletAddress}`
+      const previous = walletQueues.get(queueKey) ?? Promise.resolve()
+      const funding = previous.then(async () => {
+        const current = await this.#accountBalance(hostname, account, balanceHtu, payment)
+        if (current >= target) return
+        const exchangeBalanceHtu = `${this.#serviceOrigin(exchangeHostname)}/account.v1.AccountService/GetBalance`
+        let available = await this.#accountBalance(exchangeHostname, account, exchangeBalanceHtu, payment)
+        if (available <= 0n) {
+          const wallet = await this.#inspectChainWallet(payment)
+          if ((payment.autoFaucet && payment.paymentEnvironment !== PaymentEnvironment.MAINNET) || BigInt(wallet.balance) >= this.#config.defaultChainDepositAmount + 10_000_000n) {
+            await this.#depositToExchange(exchange.origin, account, payment)
+            available = await this.#accountBalance(exchangeHostname, account, exchangeBalanceHtu, payment)
+          }
+        }
+        let amount = target - current
+        if (available < amount) amount = available
+        if (this.#deps.providerDepositLimit) {
+          const limit = await this.#deps.providerDepositLimit()
+          if (limit < amount) amount = limit
+        }
+        if (amount > 0n) await this.#buyAndDeposit(verified.manifest.id, hostname, exchange.origin, account, amount, payment, true)
+      })
+      const settled = funding.catch(() => {})
+      walletQueues.set(queueKey, settled)
+      try { await funding } finally { if (walletQueues.get(queueKey) === settled) walletQueues.delete(queueKey) }
+    }
   }
 
   #chooseExchange(exchanges: ProviderExchange[], preferredCoin: PaymentCoin, preferredEnvironment: PaymentEnvironment, account: { payments: PaymentConfig[] }) {
@@ -281,13 +391,14 @@ export class Cashier implements CashierServiceImplementation {
     if (!suiClient.waitForTransaction) throw new Error("SUI client cannot confirm transactions")
     const confirmed = await suiClient.waitForTransaction({ digest: result.Transaction.digest, timeout: 20_000 })
     if (!confirmed.Transaction) throw new Error("SUI transaction did not succeed")
-    const challenge = await client.getChallenge(create(GetChallengeRequestSchema, { address: keypair.toSuiAddress() }), {
+    const challenge = await client.getChallenge(create(GetChallengeRequestSchema, { address: keypair.toSuiAddress(), coinEnvironment: coinEnvironment(payment) }), {
       headers: await bootstrapHeaders("GetChallenge"),
     })
     const signed = await keypair.signPersonalMessage(challenge.challenge)
     await verifyPersonalMessageSignature(challenge.challenge, signed.signature, { address: keypair.toSuiAddress() })
     await client.deposit(create(DepositRequestSchema, {
       ttl: { seconds: BigInt(24 * 3600) },
+      coinEnvironment: coinEnvironment(payment),
       proof: {
         chainDigest: result.Transaction.digest,
         startTime: challenge.startTime,
@@ -309,13 +420,11 @@ export class Cashier implements CashierServiceImplementation {
       // Leave enough SUI for gas as well as the configured exchange deposit.
       const required = this.#config.defaultChainDepositAmount + 10_000_000n
       const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 30_000)
+      const timeout = setTimeout(() => controller.abort(), 200_000)
       const sufficient = async () => BigInt((await this.#inspectChainWallet(payment, client, controller.signal)).balance) >= required
       try {
         if (await sufficient()) return
-        const request = this.#deps.faucetRequest?.(payment, owner) ?? requestSuiFromFaucetV2({
-          host: this.suiFaucetUrl(payment), recipient: owner,
-        })
+        const request = this.#requestFaucet(payment, owner, controller.signal)
         await Promise.race([
           request,
           new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new Error("Wallet funding timed out; retry shortly")), { once: true })),
@@ -333,7 +442,7 @@ export class Cashier implements CashierServiceImplementation {
     try { await funding } finally { this.#walletFunding.delete(walletKey) }
   }
 
-  async #buyAndDeposit(providerId: string, providerHostname: string, exchangeOrigin: string, account: { masterSecret: Uint8Array }, payment: PaymentConfig) {
+  async #buyAndDeposit(providerId: string, providerHostname: string, exchangeOrigin: string, account: { masterSecret: Uint8Array }, minimum: bigint, payment?: PaymentConfig, exact = false) {
     providerHostname = this.#keyHostname(providerHostname)
     const exchangeHostname = new URL(exchangeOrigin).hostname
     const exchangeClient = this.#exchangeClient(exchangeOrigin)
@@ -341,17 +450,23 @@ export class Cashier implements CashierServiceImplementation {
     const exchangeBalanceHtu = `${this.#serviceOrigin(exchangeHostname)}/account.v1.AccountService/GetBalance`
     const exchangeHtu = normalizeHtu(`${exchangeOrigin}/exchange.v1.ExchangeService/BuyPoints`)
     const proof = await dpop.generateProof(keypair, exchangeHtu, "POST")
-    const exchangeBalance = await this.#accountBalance(exchangeHostname, account, exchangeBalanceHtu)
-    const amount = exchangeBalance < this.#config.defaultProviderDepositAmount ? exchangeBalance : this.#config.defaultProviderDepositAmount
-    if (amount <= 0n) throw new Error("exchange balance is not positive")
+    const exchangeBalance = await this.#accountBalance(exchangeHostname, account, exchangeBalanceHtu, payment)
+    let amount = exact ? minimum : exchangeBalance < this.#config.defaultProviderDepositAmount ? exchangeBalance : this.#config.defaultProviderDepositAmount
+    if (this.#deps.providerDepositLimit) {
+      const limit = await this.#deps.providerDepositLimit()
+      if (limit < amount) amount = limit
+    }
+    if (amount < minimum) throw new Error("Exchange balance is too low to restore a positive provider balance")
     const tokenResponse = await exchangeClient.buyPoints(create(BuyPointsRequestSchema, {
       audience: providerId,
       amount,
+      ...(payment ? { coinType: CoinType.SUI, coinEnvironment: coinEnvironment(payment) } : {}),
     }), {
       headers: {
         Authorization: `Bearer ${proof}`,
         "x-request-id": crypto.randomUUID(),
         "x-user-id": await this.#principal(await this.#keypair(account, exchangeHostname)),
+        ...(payment && payment.paymentEnvironment !== PaymentEnvironment.LOCALNET ? { "x-paid-price-condition": marketCondition(payment) } : {}),
       },
     })
     const providerClient = this.#accountClient(providerHostname)
@@ -424,6 +539,15 @@ export class Cashier implements CashierServiceImplementation {
     return this.#inspectChainWallet(payment)
   }
 
+  async #requestFaucet(payment: PaymentConfig, recipient: string, signal?: AbortSignal) {
+    if (payment.paymentEnvironment === PaymentEnvironment.MAINNET) throw new FaucetNotImplementedError("faucet is not implemented for mainnet")
+    if (this.#deps.faucetRequest) return this.#deps.faucetRequest(payment, recipient)
+    const host = this.suiFaucetUrl(payment)
+    // Local Sui's bundled faucet exposes V2; public devnet/testnet require V3 PoW.
+    if (payment.paymentEnvironment === PaymentEnvironment.LOCALNET) return requestSuiFromFaucetV2({ host, recipient })
+    return requestSuiFromFaucetV3({ host, recipient, signal, timeout: 180_000 })
+  }
+
   async getFunds(request: { preferredPaymentCoin: PaymentCoin; preferredPaymentEnvironment: PaymentEnvironment }, principal: string) {
     const account = this.#account(principal)
     const payment = this.#payment(account, request.preferredPaymentCoin, request.preferredPaymentEnvironment)
@@ -432,7 +556,7 @@ export class Cashier implements CashierServiceImplementation {
       throw new FaucetNotImplementedError("faucet is not implemented for mainnet")
     }
     const keypair = Ed25519Keypair.deriveKeypair(payment.mnemonic)
-    await (this.#deps.faucetRequest?.(payment, keypair.toSuiAddress()) ?? requestSuiFromFaucetV2({ host: this.suiFaucetUrl(payment), recipient: keypair.toSuiAddress() }))
+    await this.#requestFaucet(payment, keypair.toSuiAddress())
     return create(GetFundsResponseSchema, {})
   }
 }

@@ -1,8 +1,14 @@
+env:
+  # Mainnet financial component fixture only.
+  exposeCreditBalance: true
 namespace: puller-ns
 fullnameOverride: realworld-replica
 importer:
   application: realworld
   storageMode: filesystem
+  outproxyAddress: http://puller-outproxy.puller-ns.svc.cluster.local:9090
+  # The OCI gateway is a cluster service and expects DPoP from the outproxy.
+  noProxy: localhost,127.0.0.1
   suspend: true
 s3:
   seaweedfs:
@@ -20,6 +26,7 @@ meter:
     host: realworld-redis
     address: realworld-redis:6379
   account:
+    validCoinEnvironment: 1
     validAudience: realworld-replica
     faucetMode: true
   priceSeed:

@@ -31,7 +31,7 @@ for (const [name, file, origin, providerPrincipal] of [
   await downloadFiles(behaviorClient, functionality.behavior)
   await downloadFiles(variantClient, functionality.variant)
   const key = name === "mutation" ? proposer : variantKey
-  await advertise(key, await signAdvertisement(key, { functionality, providers: [{ origin, principal: providerPrincipal, coinType: 1, coinEnvironment: 4, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 86400000).toISOString() }] }))
+  await advertise(key, await signAdvertisement(key, { functionality, providers: [{ origin, principal: providerPrincipal, coinType: 1, coinEnvironment: 1, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 86400000).toISOString() }] }))
   config[name] = functionality
 }
 console.log("REALWORLD_FIXTURE=" + Buffer.from(JSON.stringify(config)).toString("base64"))

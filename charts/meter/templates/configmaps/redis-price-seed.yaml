@@ -1,4 +1,4 @@
-{{- if and (or .Values.redis.enabled .Values.redis.seedJobEnabled) .Values.priceSeed.entries }}
+{{- if and (or .Values.redis.enabled .Values.redis.seedJobEnabled) (or .Values.priceSeed.entries .Values.priceSeed.margins) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,6 +13,9 @@ data:
     {{- with .Values.priceSeed }}
     {{- range .entries }}
     valkey-cli -h {{ $redisHost }} HSET {{ .key }}{{ range $field, $value := .fields }} {{ $field }} {{ $value }}{{ end }}
+    {{- end }}
+    {{- range .margins }}
+    valkey-cli -h {{ $redisHost }} SET {{ printf "margin:%v:%v" .coinType .coinEnvironment | quote }} {{ .amount | quote }}
     {{- end }}
     {{- end }}
 {{- end }}

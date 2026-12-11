@@ -5,6 +5,8 @@ ociImage:
   tag: dev
   pullPolicy: IfNotPresent
 env:
+  # Mainnet-only financial component fixture; production defaults block this route.
+  exposeCreditBalance: true
   kvstoreAddress: https://storage-provider-envoy.storage-provider-ns.svc.cluster.local:8443
   outproxyAddress: http://oci-provider-outproxy.oci-provider-ns.svc.cluster.local:9090
   outproxyCaSecretName: outproxy-tls
@@ -34,7 +36,7 @@ meter:
   account:
     validAudience: bahi5mayseakgxo3yvoqqco7lttd7c7mzxvos4f45ffo4jv27fgctrrgc2rv3s
     validCoinType: '1'
-    validCoinEnvironment: '4'
+    validCoinEnvironment: '1'
     faucetMode: 'true'
   deduction:
     feedbackEnabled: 'false'

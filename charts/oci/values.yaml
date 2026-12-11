@@ -6,15 +6,20 @@ ociImage:
   pullPolicy: IfNotPresent
 fullnameOverride: ""
 env:
+  exposeCreditBalance: false
+  providerManifest: "{}"
   kvstoreAddress: "" # kvstoreAddress: http://envoy:8080
   outproxyAddress: ""
   outproxyCaSecretName: ""
   deductionAddress: "" # deductionAddress: meter-deduction:9193
   deductionLogName: oci_deduction
+  backendMeterService: ""
   accountDomains: []
   deductionAmount: 1
+  disableMetering: false
   readOnlyMode: false
   dpopMasterSecret: ""
+  dpopPrivateKeySecret: "" # Secret key DPOP_PRIVATE_KEY for the OCI anchor signer
   tlsSecretName: ""
 meter:
   fullnameOverride: meter

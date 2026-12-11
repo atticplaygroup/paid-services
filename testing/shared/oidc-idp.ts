@@ -5,6 +5,7 @@ const key = await importJWK(privateJwk, "ES256")
 const { d: _private, ...publicJwk } = privateJwk
 const verificationKey = await importJWK(publicJwk, "ES256")
 const issuer = process.env.OIDC_ISSUER ?? "http://localhost:4000"
+const authorizationOrigin = process.env.OIDC_AUTHORIZATION_ORIGIN ?? issuer
 const audience = "realworld"
 const callbacks: string[] = process.env.OIDC_CALLBACKS ? JSON.parse(process.env.OIDC_CALLBACKS) : [process.env.OIDC_CALLBACK ?? "http://localhost:3001/callback"]
 type User = { sub: string, email: string, username: string, password: string }
@@ -35,7 +36,7 @@ Bun.serve({ port: Number(process.env.PORT ?? 4000), hostname: "0.0.0.0", async f
     const respond = (value: any) => Response.json(value, { headers: cors })
     if (url.pathname === "/healthz") return respond({ ok: true })
     if (url.pathname === "/jwks") return respond({ keys: [{ ...publicJwk, kid: "fixture", use: "sig", alg: "ES256" }] })
-    if (url.pathname === "/.well-known/openid-configuration") return respond({ issuer, authorization_endpoint: issuer + "/authorize", token_endpoint: issuer + "/token", jwks_uri: issuer + "/jwks", userinfo_endpoint: issuer + "/userinfo", response_types_supported: ["code"], subject_types_supported: ["public"], id_token_signing_alg_values_supported: ["ES256"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"] })
+    if (url.pathname === "/.well-known/openid-configuration") return respond({ issuer, authorization_endpoint: authorizationOrigin + "/authorize", token_endpoint: issuer + "/token", jwks_uri: issuer + "/jwks", userinfo_endpoint: issuer + "/userinfo", response_types_supported: ["code"], subject_types_supported: ["public"], id_token_signing_alg_values_supported: ["ES256"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"] })
     if (url.pathname === "/authorize") {
       const p = request.method === "POST" ? new URLSearchParams(await request.text()) : url.searchParams
       const callback = p.get("redirect_uri") ?? ""

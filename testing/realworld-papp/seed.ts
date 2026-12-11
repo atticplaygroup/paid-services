@@ -33,6 +33,6 @@ await downloadFiles(behaviorClient, config.sql.behavior);
 await downloadFiles(variantClient, config.sql.variant);
 await advertise(variantKey, await signAdvertisement(variantKey, {
   functionality: config.sql,
-  providers: [{ origin: 'http://realworld-replica-envoy.puller-ns.svc.cluster.local:8080', principal: await principal(replica), coinType: 1, coinEnvironment: 4, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 86400000).toISOString() }],
+  providers: [{ origin: 'http://realworld-replica-envoy.puller-ns.svc.cluster.local:8080', principal: await principal(replica), coinType: 1, coinEnvironment: 1, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 86400000).toISOString() }],
 }));
 console.log('REALWORLD_FIXTURE=' + Buffer.from(JSON.stringify(config)).toString('base64'));

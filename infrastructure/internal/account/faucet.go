@@ -7,12 +7,13 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	balancepkg "github.com/atticplaygroup/paid-services/infrastructure/internal/balance"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	pb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/account/v1"
 	"github.com/atticplaygroup/paid-services/infrastructure/pkg/middleware"
+	pb "github.com/atticplaygroup/paid-services/infrastructure/pkg/proto/gen/go/account/v1"
 	"github.com/atticplaygroup/paid-services/infrastructure/pkg/utils"
 )
 
@@ -43,12 +44,16 @@ func (s *Server) CreditBalance(
 	userId := session.UserId
 	amount := req.Msg.GetAmount()
 
-	balance, err := s.balanceStore.Increment(ctx, userId, amount)
+	store, err := balancepkg.ForEnvironment(s.balanceStore, int32(req.Msg.GetCoinType()), int32(req.Msg.GetCoinEnvironment()))
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "credit environment: %v", err)
+	}
+	balance, err := store.Increment(ctx, userId, amount)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "credit balance: %v", err)
 	}
 
-	if err := s.balanceStore.RefreshTTL(ctx, userId, utils.AccountDefaultTtl); err != nil {
+	if err := store.RefreshTTL(ctx, userId, utils.AccountDefaultTtl); err != nil {
 		log.Printf("warning: refresh balance ttl: %v", err)
 	}
 

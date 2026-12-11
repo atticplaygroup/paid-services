@@ -15,7 +15,7 @@ import { mkdir } from "node:fs/promises"
 const sqlOrigin = "http://realworld-replica-envoy.puller-ns.svc.cluster.local:8080"
 const proposerOrigin = "http://realworld-proposer.pusher-ns.svc.cluster.local:3000"
 const idpOrigin = "http://realworld-idp.pusher-ns.svc.cluster.local:4000"
-const provider = (origin: string, who: string) => ({ origin, principal: who, coinType: 1, coinEnvironment: 4, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 3600000).toISOString() })
+const provider = (origin: string, who: string) => ({ origin, principal: who, coinType: 1, coinEnvironment: 1, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 3600000).toISOString() })
 
 test("Envoy enables browser origins by default while requiring PAID authentication", async () => {
   for (const url of [

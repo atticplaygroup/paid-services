@@ -5,6 +5,7 @@ option go_package = "github.com/atticplaygroup/paid-services/infrastructure/pkg/
 import "google/protobuf/duration.proto";
 import "kvstore/v1/kvstore.proto";
 import "buf/validate/validate.proto";
+import "exchange/v1/exchange.proto";
 
 package account.v1;
 
@@ -45,6 +46,7 @@ enum MeterType {
   METER_TYPE_EGRESS_BYTES = 6;
   METER_TYPE_DURATION_MS = 7;
 }
+
   MeterType meter_type = 1 [(buf.validate.field).enum.defined_only = true];
   kvstore.v1.StorageBackend storage_backend = 2 [
     (buf.validate.field).enum = {
@@ -54,9 +56,38 @@ enum MeterType {
   int64 unit_count = 3 [(buf.validate.field).int64.gte = 0];
 }
 
+message PriceCondition {
+  Usage.MeterType meter_type = 1;
+  bool use_market_price = 2;
+  int64 upper_cap = 3;
+}
+
+message EnvironmentCondition {
+  bool enabled = 1;
+  repeated PriceCondition price_conditions = 2;
+}
+
+message RequestPriceCondition {
+  exchange.v1.CoinType coin_type = 1;
+  EnvironmentCondition devnet = 2;
+  EnvironmentCondition testnet = 3;
+  EnvironmentCondition mainnet = 4;
+}
+
 service DeductionService {
   rpc ReportUsage(ReportUsageRequest) returns (ReportUsageResponse) {}
   rpc ScheduleExternalDeduction(ScheduleExternalDeductionRequest) returns (ScheduleExternalDeductionResponse) {}
+  rpc SelectEnvironment(SelectEnvironmentRequest) returns (SelectEnvironmentResponse) {}
+}
+
+message SelectEnvironmentRequest {
+  string user_id = 1;
+  kvstore.v1.StorageBackend storage_backend = 2;
+  RequestPriceCondition price_condition = 3;
+}
+
+message SelectEnvironmentResponse {
+  exchange.v1.CoinEnvironment coin_environment = 1;
 }
 
 message ScheduleExternalDeductionRequest {
@@ -73,6 +104,9 @@ message ScheduleExternalDeductionRequest {
   ];
   string feedback_service_address = 3 [(buf.validate.field).string.uri = true];
   int32 delay_seconds = 4 [(buf.validate.field).int32.gte = 0];
+  exchange.v1.CoinType coin_type = 5;
+  exchange.v1.CoinEnvironment coin_environment = 6;
+  string price_condition = 7;
 }
 
 message ScheduleExternalDeductionResponse {
@@ -87,6 +121,8 @@ message ReportUsageRequest {
     }
   ];
   repeated Usage usage = 3 [(buf.validate.field).repeated.max_items = 64];
+  exchange.v1.CoinType coin_type = 4;
+  exchange.v1.CoinEnvironment coin_environment = 5;
 }
 
 message ReportUsageResponse {

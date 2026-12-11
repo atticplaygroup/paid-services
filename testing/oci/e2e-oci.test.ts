@@ -224,7 +224,9 @@ describe("e2e-kind: Pusher pushes image directly to storage provider", () => {
       if (!response.ok) throw new Error(`${method}: ${response.status} ${await response.text()}`)
       return response.json()
     }
-    await account("CreditBalance", { amount: 1_000_000_000 })
+    // This existing mainnet-only component fixture needs enough balance for
+    // every read and the metered AccessDenied responses before the final read.
+    await account("CreditBalance", { amount: 10_000_000_000 })
     const before = BigInt((await account("GetBalance")).balance)
     const directory = await mkdtemp(join(tmpdir(), "paid-s3-"))
     const aws = async (...args: string[]) => {
@@ -276,7 +278,7 @@ describe("e2e-kind: Pusher pushes image directly to storage provider", () => {
       expect(deletion.exitCode).not.toBe(0)
       expect(deletion.stderr).toContain("AccessDenied")
       const unchanged = await aws("get-object", "--bucket", "applications", "--key", key, join(directory, "unchanged"))
-      expect(unchanged.exitCode).toBe(0)
+      expect(unchanged.exitCode, unchanged.stderr).toBe(0)
       expect(new Uint8Array(await readFile(join(directory, "unchanged")))).toEqual(blobContent)
     } finally {
       await rm(directory, { recursive: true, force: true })

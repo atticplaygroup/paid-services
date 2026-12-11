@@ -30,7 +30,7 @@ func functionality() *pb.Functionality {
 }
 func provider() *pb.Provider {
 	now := time.Now().UTC()
-	return &pb.Provider{Origin: "https://provider", Principal: "provider-party", CoinType: epb.CoinType_COIN_TYPE_SUI, CoinEnvironment: epb.CoinEnvironment_COIN_ENVIRONMENT_LOCALNET, UpdateTime: timestamppb.New(now), ExpireTime: timestamppb.New(now.Add(time.Hour))}
+	return &pb.Provider{Origin: "https://provider", Principal: "provider-party", CoinType: epb.CoinType_COIN_TYPE_SUI, CoinEnvironment: epb.CoinEnvironment_COIN_ENVIRONMENT_LOCALNET, UpdateTime: timestamppb.New(now), ExpireTime: timestamppb.New(now.Add(time.Hour)), PriceSchedules: []*pb.UnitPriceSchedule{{Service: "p:s3", UnitPrices: map[string]float64{"METER_TYPE_GET": 1.5}}}}
 }
 func signedAdvertisement(t *testing.T) (*pb.ProviderAdvertisement, string) {
 	t.Helper()
@@ -51,6 +51,16 @@ func signedAdvertisement(t *testing.T) (*pb.ProviderAdvertisement, string) {
 	owner, _ := utils.FormatPrincipal(&key.PublicKey)
 	return a, owner.String()
 }
+func TestDiscoveryProposerSignatureAcceptsJWK(t *testing.T) {
+	advertisement, owner := signedAdvertisement(t)
+	if err := verifyProposerSignature(advertisement.Signature, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyProposerSignature(advertisement.Signature, "different-proposer"); err == nil {
+		t.Fatal("accepted a different proposer")
+	}
+}
+
 func TestAdvertisementSignatureBindsCallerAndFields(t *testing.T) {
 	a, owner := signedAdvertisement(t)
 	if err := verifyAdvertisement(a, owner); err != nil {

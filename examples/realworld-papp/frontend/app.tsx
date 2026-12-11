@@ -11,14 +11,14 @@ import Edit from '../baseapp/pages/editor/[slug]';
 import Settings from '../baseapp/pages/settings';
 import Login from '../baseapp/pages/login';
 import Register from '../baseapp/pages/register';
-import { callback } from './adapters/oidc';
+import { callback, conduitBasePath } from './adapters/oidc';
 import NotFound from '../baseapp/pages/404';
 const page = (Component: any) => <App Component={Component} pageProps={{}} router={null as any} />;
-if (location.pathname === '/callback') callback().catch(error => { document.getElementById('root')!.textContent = error.message; });
+if (location.pathname === conduitBasePath + '/callback') callback().catch(error => { document.getElementById('root')!.textContent = error.message; });
 else getDailyBudget().then(budget => {
   const label = document.createElement('p'); label.textContent = 'Daily budget: ';
   const value = document.createElement('span'); value.id = 'daily-budget'; value.textContent = budget.dailyBudget; label.append(value); document.body.append(label);
-  createRoot(document.getElementById('root')!).render(<BrowserRouter><Routes>
+  createRoot(document.getElementById('root')!).render(<BrowserRouter basename={conduitBasePath}><Routes>
   <Route path="/" element={page(Home)} /><Route path="/article/:slug" element={page(Article)} />
   <Route path="/profile/:username" element={page(Profile)} /><Route path="/editor" element={page(Editor)} />
   <Route path="/editor/:slug" element={page(Edit)} /><Route path="/settings" element={page(Settings)} />

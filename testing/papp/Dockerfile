@@ -2,7 +2,9 @@ FROM node:22-bookworm-slim
 COPY --from=oven/bun:1.4.2-debian /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app/testing/papp
 COPY testing/papp/package.json testing/papp/bun.lock ./
-RUN bun install --frozen-lockfile && bun x playwright install --with-deps chromium chrome msedge firefox webkit && apt-get update && apt-get install -y --no-install-recommends openssl libnss3-tools && rm -rf /var/lib/apt/lists/*
+COPY testing/shared/install-papp-browsers.sh /usr/local/bin/install-papp-browsers.sh
+ARG PAPP_BROWSER=all
+RUN bun install --frozen-lockfile && sh /usr/local/bin/install-papp-browsers.sh "$PAPP_BROWSER" && apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl libnss3-tools && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/applications/oci
 COPY applications/oci/package.json applications/oci/bun.lock ./
 RUN bun install --frozen-lockfile
@@ -31,15 +33,12 @@ WORKDIR /app/applications/papp-gateway
 COPY applications/papp-gateway/package.json applications/papp-gateway/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY applications/papp-gateway/src ./src
-WORKDIR /app/applications/user-server
-COPY applications/user-server/package.json applications/user-server/bun.lock ./
-RUN bun install --frozen-lockfile
-COPY applications/user-server/src ./src
 WORKDIR /app
 COPY proposer/app-packer ./proposer/app-packer
 COPY testing/package.json testing/bun.lock ./testing/
 RUN cd testing && bun install --frozen-lockfile
 COPY testing/routing/helpers.ts ./testing/routing/helpers.ts
+COPY testing/fixtures ./testing/fixtures
 COPY testing/shared ./testing/shared
 COPY testing/papp ./testing/papp
 COPY --from=ipfs/kubo:v0.38.2 /usr/local/bin/ipfs /usr/local/bin/ipfs

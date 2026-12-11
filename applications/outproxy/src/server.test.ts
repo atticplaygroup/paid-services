@@ -255,6 +255,14 @@ describe("outproxy identity boundaries", () => {
 
     expect(response.status).toBe(200)
     expect(headers!.get("x-external-request-id")).toBe("external")
+    const defaultCondition = JSON.parse(headers!.get("x-paid-price-condition")!)
+    expect(defaultCondition.coinType).toBe(1)
+    expect(defaultCondition.devnet.enabled).toBe(true)
+    expect(defaultCondition.devnet.priceConditions.every((item: { useMarketPrice: boolean }) => item.useMarketPrice)).toBe(true)
+    expect(defaultCondition.testnet).toBeUndefined()
+    const capped = JSON.stringify({ coinType: 1, testnet: { enabled: true, priceConditions: [{ meterType: 1, upperCap: "2" }] } })
+    await app.request("http://provider.example/path", { headers: { "x-paid-price-condition": capped } })
+    expect(headers!.get("x-paid-price-condition")).toBe(capped)
   })
 })
 

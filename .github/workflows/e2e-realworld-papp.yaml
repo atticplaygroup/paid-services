@@ -5,9 +5,15 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      browser:
+        description: Browser to debug; all runs the full matrix
+        type: choice
+        default: all
+        options: [all, chrome, firefox, edge, webkit]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.browser && inputs.browser != 'all' && inputs.browser || 'all' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') }}
 
 jobs:
@@ -17,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chrome, firefox, edge, webkit]
+        browser: ${{ fromJSON(inputs.browser && inputs.browser != 'all' && format('["{0}"]', inputs.browser) || '["chrome","firefox","edge","webkit"]') }}
     env:
       IMAGE_PREFIX: ${{ vars.IMAGE_PREFIX || 'ghcr.io/atticplaygroup/paid-services' }}
       IMAGE_TAG: ${{ github.sha }}

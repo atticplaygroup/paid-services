@@ -4,6 +4,7 @@ option go_package = "github.com/atticplaygroup/paid-services/infrastructure/pkg/
 
 import "google/protobuf/timestamp.proto";
 import "buf/validate/validate.proto";
+import "exchange/v1/exchange.proto";
 
 package account.v1;
 
@@ -31,12 +32,26 @@ message DepositOrCreateAccountResponse {
   ];
 }
 
-message GetBalanceRequest {}
+message GetBalanceRequest {
+  exchange.v1.CoinType coin_type = 1;
+  exchange.v1.CoinEnvironment coin_environment = 2;
+}
 
 message GetBalanceResponse {
   int64 balance = 2 [
     (buf.validate.field).int64.gte = 0
   ];
+  exchange.v1.CoinType coin_type = 3;
+  exchange.v1.CoinEnvironment coin_environment = 4;
+}
+
+message GetMarginRequest {
+  exchange.v1.CoinType coin_type = 1;
+  exchange.v1.CoinEnvironment coin_environment = 2;
+}
+
+message GetMarginResponse {
+  int64 margin = 1;
 }
 
 message GetAccountRequest {}
@@ -50,6 +65,8 @@ message CreditBalanceRequest {
     (buf.validate.field).required = true,
     (buf.validate.field).int64.gt = 0
   ];
+  exchange.v1.CoinType coin_type = 2;
+  exchange.v1.CoinEnvironment coin_environment = 3;
 }
 
 message CreditBalanceResponse {
@@ -97,6 +114,9 @@ service AccountService {
   }
 
   rpc GetBalance(GetBalanceRequest) returns (GetBalanceResponse) {
+  }
+
+  rpc GetMargin(GetMarginRequest) returns (GetMarginResponse) {
   }
 
   rpc GetAccount(GetAccountRequest) returns (GetAccountResponse) {

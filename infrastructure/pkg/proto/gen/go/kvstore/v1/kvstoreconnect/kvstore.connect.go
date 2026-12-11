@@ -48,6 +48,9 @@ const (
 	// MeteredStorageServiceProlongValueProcedure is the fully-qualified name of the
 	// MeteredStorageService's ProlongValue RPC.
 	MeteredStorageServiceProlongValueProcedure = "/kvstore.v1.MeteredStorageService/ProlongValue"
+	// MeteredStorageServiceRetainDAGProcedure is the fully-qualified name of the
+	// MeteredStorageService's RetainDAG RPC.
+	MeteredStorageServiceRetainDAGProcedure = "/kvstore.v1.MeteredStorageService/RetainDAG"
 	// MeteredStorageServicePingProcedure is the fully-qualified name of the MeteredStorageService's
 	// Ping RPC.
 	MeteredStorageServicePingProcedure = "/kvstore.v1.MeteredStorageService/Ping"
@@ -60,6 +63,7 @@ type MeteredStorageServiceClient interface {
 	CreateProtectedValueAnchor(context.Context, *connect.Request[v1.CreateProtectedValueAnchorRequest]) (*connect.Response[v1.CreateProtectedValueAnchorResponse], error)
 	GetProtectedValueAnchor(context.Context, *connect.Request[v1.GetProtectedValueAnchorRequest]) (*connect.Response[v1.GetProtectedValueAnchorResponse], error)
 	ProlongValue(context.Context, *connect.Request[v1.ProlongValueRequest]) (*connect.Response[v1.ProlongValueResponse], error)
+	RetainDAG(context.Context, *connect.Request[v1.RetainDAGRequest]) (*connect.Response[v1.RetainDAGResponse], error)
 	Ping(context.Context, *connect.Request[v1.PingRequest]) (*connect.Response[v1.PingResponse], error)
 }
 
@@ -106,6 +110,12 @@ func NewMeteredStorageServiceClient(httpClient connect.HTTPClient, baseURL strin
 			connect.WithSchema(meteredStorageServiceMethods.ByName("ProlongValue")),
 			connect.WithClientOptions(opts...),
 		),
+		retainDAG: connect.NewClient[v1.RetainDAGRequest, v1.RetainDAGResponse](
+			httpClient,
+			baseURL+MeteredStorageServiceRetainDAGProcedure,
+			connect.WithSchema(meteredStorageServiceMethods.ByName("RetainDAG")),
+			connect.WithClientOptions(opts...),
+		),
 		ping: connect.NewClient[v1.PingRequest, v1.PingResponse](
 			httpClient,
 			baseURL+MeteredStorageServicePingProcedure,
@@ -122,6 +132,7 @@ type meteredStorageServiceClient struct {
 	createProtectedValueAnchor *connect.Client[v1.CreateProtectedValueAnchorRequest, v1.CreateProtectedValueAnchorResponse]
 	getProtectedValueAnchor    *connect.Client[v1.GetProtectedValueAnchorRequest, v1.GetProtectedValueAnchorResponse]
 	prolongValue               *connect.Client[v1.ProlongValueRequest, v1.ProlongValueResponse]
+	retainDAG                  *connect.Client[v1.RetainDAGRequest, v1.RetainDAGResponse]
 	ping                       *connect.Client[v1.PingRequest, v1.PingResponse]
 }
 
@@ -150,6 +161,11 @@ func (c *meteredStorageServiceClient) ProlongValue(ctx context.Context, req *con
 	return c.prolongValue.CallUnary(ctx, req)
 }
 
+// RetainDAG calls kvstore.v1.MeteredStorageService.RetainDAG.
+func (c *meteredStorageServiceClient) RetainDAG(ctx context.Context, req *connect.Request[v1.RetainDAGRequest]) (*connect.Response[v1.RetainDAGResponse], error) {
+	return c.retainDAG.CallUnary(ctx, req)
+}
+
 // Ping calls kvstore.v1.MeteredStorageService.Ping.
 func (c *meteredStorageServiceClient) Ping(ctx context.Context, req *connect.Request[v1.PingRequest]) (*connect.Response[v1.PingResponse], error) {
 	return c.ping.CallUnary(ctx, req)
@@ -163,6 +179,7 @@ type MeteredStorageServiceHandler interface {
 	CreateProtectedValueAnchor(context.Context, *connect.Request[v1.CreateProtectedValueAnchorRequest]) (*connect.Response[v1.CreateProtectedValueAnchorResponse], error)
 	GetProtectedValueAnchor(context.Context, *connect.Request[v1.GetProtectedValueAnchorRequest]) (*connect.Response[v1.GetProtectedValueAnchorResponse], error)
 	ProlongValue(context.Context, *connect.Request[v1.ProlongValueRequest]) (*connect.Response[v1.ProlongValueResponse], error)
+	RetainDAG(context.Context, *connect.Request[v1.RetainDAGRequest]) (*connect.Response[v1.RetainDAGResponse], error)
 	Ping(context.Context, *connect.Request[v1.PingRequest]) (*connect.Response[v1.PingResponse], error)
 }
 
@@ -205,6 +222,12 @@ func NewMeteredStorageServiceHandler(svc MeteredStorageServiceHandler, opts ...c
 		connect.WithSchema(meteredStorageServiceMethods.ByName("ProlongValue")),
 		connect.WithHandlerOptions(opts...),
 	)
+	meteredStorageServiceRetainDAGHandler := connect.NewUnaryHandler(
+		MeteredStorageServiceRetainDAGProcedure,
+		svc.RetainDAG,
+		connect.WithSchema(meteredStorageServiceMethods.ByName("RetainDAG")),
+		connect.WithHandlerOptions(opts...),
+	)
 	meteredStorageServicePingHandler := connect.NewUnaryHandler(
 		MeteredStorageServicePingProcedure,
 		svc.Ping,
@@ -223,6 +246,8 @@ func NewMeteredStorageServiceHandler(svc MeteredStorageServiceHandler, opts ...c
 			meteredStorageServiceGetProtectedValueAnchorHandler.ServeHTTP(w, r)
 		case MeteredStorageServiceProlongValueProcedure:
 			meteredStorageServiceProlongValueHandler.ServeHTTP(w, r)
+		case MeteredStorageServiceRetainDAGProcedure:
+			meteredStorageServiceRetainDAGHandler.ServeHTTP(w, r)
 		case MeteredStorageServicePingProcedure:
 			meteredStorageServicePingHandler.ServeHTTP(w, r)
 		default:
@@ -252,6 +277,10 @@ func (UnimplementedMeteredStorageServiceHandler) GetProtectedValueAnchor(context
 
 func (UnimplementedMeteredStorageServiceHandler) ProlongValue(context.Context, *connect.Request[v1.ProlongValueRequest]) (*connect.Response[v1.ProlongValueResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("kvstore.v1.MeteredStorageService.ProlongValue is not implemented"))
+}
+
+func (UnimplementedMeteredStorageServiceHandler) RetainDAG(context.Context, *connect.Request[v1.RetainDAGRequest]) (*connect.Response[v1.RetainDAGResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("kvstore.v1.MeteredStorageService.RetainDAG is not implemented"))
 }
 
 func (UnimplementedMeteredStorageServiceHandler) Ping(context.Context, *connect.Request[v1.PingRequest]) (*connect.Response[v1.PingResponse], error) {

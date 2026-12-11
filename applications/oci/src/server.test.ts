@@ -30,6 +30,24 @@ function fakeDeps(overrides?: Partial<OciDeps>): OciDeps {
 }
 
 describe("OCI /v2/ endpoints", () => {
+  it("serves manifests and rejects writes in read-only mode", async () => {
+    const deps = fakeDeps({ readOnly: true })
+    const app = createOciApp(deps)
+    const url = "http://test/v2/alice/testrepo/manifests/latest"
+    const headers = { "x-user-id": "alice", "x-request-id": "request" }
+
+    const read = await app.fetch(new Request(url, { headers }))
+    expect(read.status).toBe(200)
+    expect(await read.json()).toEqual(manifest)
+
+    const write = await app.fetch(new Request(url, {
+      method: "PUT", headers, body: JSON.stringify(manifest),
+    }))
+    expect(write.status).toBe(404)
+    expect(deps.meter.reportUsage).not.toHaveBeenCalled()
+    expect(deps.kvstore.putManifestTag).not.toHaveBeenCalled()
+  })
+
   it("GET /v2/ returns 200", async () => {
     const app = createOciApp(fakeDeps())
     const res = await app.fetch(new Request("http://test/v2/"))

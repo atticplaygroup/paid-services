@@ -6,6 +6,13 @@
     "test": "bun test src"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@connectrpc/connect": "^2.3.0",
+    "@connectrpc/connect-web": "^2.3.0",
+    "@mysten/sui": "2.39.1",
+    "@mysten/suins": "2.0.20",
+    "@mysten/wallet-standard": "0.21.0",
+    "jose": "^6.3.0",
     "kysely": "^0.29.7",
     "multiformats": "^14.0.5"
   },

@@ -11,6 +11,8 @@ spec:
   template:
     metadata:
       labels: { app: mysql-proposer }
+      annotations:
+        checksum/publisher-schedule: {{ include (print $.Template.BasePath "/publisher-configmap.yaml") . | sha256sum }}
     spec:
       containers:
         - name: mysql
@@ -60,7 +62,7 @@ spec:
               done
               mkdir -p "$OUTPUT_DIR"
               find "$OUTPUT_DIR" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
-              exec /usr/local/bin/supercronic -inotify /etc/mysql-publisher/crontab
+              exec /usr/local/bin/supercronic /etc/mysql-publisher/crontab
           env:
             - name: PUBLICATION_READY_QUERY
               value: {{ .Values.packer.readyQuery | default "SELECT 1" | quote }}

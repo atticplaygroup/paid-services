@@ -27,6 +27,7 @@ spec:
             - { name: SUI_NETWORK, value: {{ .Values.suiNetwork | quote }} }
             - { name: TOKEN_SIGNING_SEED, valueFrom: { secretKeyRef: { name: {{ include "exchange.identitySecret" . }}, key: tokenSigningSeed } } }
             - { name: WALLET_MNEMONIC, valueFrom: { secretKeyRef: { name: {{ include "exchange.identitySecret" . }}, key: walletMnemonic } } }
+            - { name: SUI_NETWORK_WALLETS, valueFrom: { secretKeyRef: { name: {{ include "exchange.identitySecret" . }}, key: suiNetworkWallets, optional: true } } }
             - { name: MESSAGE_AUTH_TIMEOUT, value: {{ .Values.messageAuthTimeout | quote }} }
             - { name: MAX_DEPOSIT_EPOCH_GAP, value: {{ .Values.maxDepositEpochGap | quote }} }
             - { name: MAX_EXPIRATION_EXTENSION, value: {{ .Values.maxExpirationExtension | quote }} }

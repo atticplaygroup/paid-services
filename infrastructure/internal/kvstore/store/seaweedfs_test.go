@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/atticplaygroup/paid-services/infrastructure/pkg/middleware"
+	"github.com/atticplaygroup/paid-services/infrastructure/pkg/utils"
+	"github.com/ipfs/boxo/ipld/merkledag"
+	"github.com/ipfs/go-cid"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/lifecycle"
 	"github.com/ory/dockertest/v3"
@@ -40,15 +41,13 @@ func TestSeaweedFSS3(t *testing.T) {
 			t.Fatalf("pull pinned SeaweedFS image: %v", err)
 		}
 	}
-	config := filepath.Join(t.TempDir(), "s3.json")
-	if err := os.WriteFile(config, []byte(`{"identities":[{"name":"test","credentials":[{"accessKey":"test","secretKey":"testtest"}],"actions":["Admin","Read","Write","List","Tagging"]}]}`), 0644); err != nil {
-		t.Fatal(err)
-	}
 	resource, err := pool.RunWithOptions(&dockertest.RunOptions{
-		Repository:   repository,
-		Tag:          tag,
-		Cmd:          []string{"mini", "-dir=/data", "-s3.port=9000", "-s3.config=/etc/seaweedfs/s3.json", "-webdav=false", "-master.telemetry=false"},
-		Mounts:       []string{config + ":/etc/seaweedfs/s3.json:ro"},
+		Repository: repository,
+		Tag:        tag,
+		// Write fixture configuration inside the container: Docker-in-Docker runners
+		// cannot bind-mount a temporary path from the runner container.
+		Entrypoint:   []string{"sh", "-c"},
+		Cmd:          []string{`printf '%s' '{"identities":[{"name":"test","credentials":[{"accessKey":"test","secretKey":"testtest"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' > /tmp/s3.json; exec /entrypoint.sh mini -dir=/data -s3.port=9000 -s3.config=/tmp/s3.json -webdav=false -master.telemetry=false`},
 		ExposedPorts: []string{"9000/tcp", "23646/tcp"},
 	})
 	if err != nil {
@@ -67,6 +66,91 @@ func TestSeaweedFSS3(t *testing.T) {
 	}
 	testIKvStore(t, store)
 	ctx = middleware.WithMeter(ctx, middleware.NewMeter("s3-contract"))
+	t.Run("retainSharedDAG", func(t *testing.T) {
+		leaf := merkledag.NewRawNode([]byte("shared leaf"))
+		left := merkledag.NodeWithData([]byte("left"))
+		right := merkledag.NodeWithData([]byte("right"))
+		for _, parent := range []*merkledag.ProtoNode{left, right} {
+			if err := parent.AddNodeLink("shared", leaf); err != nil {
+				t.Fatal(err)
+			}
+		}
+		root := new(merkledag.ProtoNode)
+		for name, node := range map[string]*merkledag.ProtoNode{"left": left, "right": right} {
+			if err := root.AddNodeLink(name, node); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rootID := cid.NewCidV1(cid.DagProtobuf, root.Cid().Hash())
+		rootKey := utils.FormatProtectedName(PublicUserName, rootID.String())
+		leafKey := utils.FormatProtectedName(PublicUserName, leaf.Cid().String())
+		leftKey := utils.FormatProtectedName(PublicUserName, cid.NewCidV1(cid.DagProtobuf, left.Cid().Hash()).String())
+		rightKey := utils.FormatProtectedName(PublicUserName, cid.NewCidV1(cid.DagProtobuf, right.Cid().Hash()).String())
+		if err := store.Put(ctx, rootKey, root.RawData(), 3*RetentionUnit); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Put(ctx, leftKey, left.RawData(), RetentionUnit); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Put(ctx, rightKey, right.RawData(), 3*RetentionUnit); err != nil {
+			t.Fatal(err)
+		}
+		protected := NewProtectedKvStore(store, NewMemStore())
+		if _, err := protected.RetainBlobDAG(ctx, rootID, time.Now().Add(time.Hour)); err == nil {
+			t.Fatal("missing descendant should fail retention")
+		}
+		if err := store.Put(ctx, leafKey, leaf.RawData(), RetentionUnit); err != nil {
+			t.Fatal(err)
+		}
+		keys := []string{rootKey, leftKey, rightKey, leafKey}
+		before, err := store.Stat(ctx, keys...)
+		if err != nil || len(before) != len(keys) {
+			t.Fatalf("initial stats: %v, %v", before, err)
+		}
+		minimum := before[3].ExpiresAt.Add(time.Hour)
+		meter := middleware.NewMeter("retention-request")
+		expiry, err := protected.RetainBlobDAG(middleware.WithMeter(ctx, meter), rootID, minimum)
+		if err != nil {
+			t.Fatalf("retain DAG: %v", err)
+		}
+		after, err := store.Stat(ctx, keys...)
+		if err != nil || len(after) != len(keys) {
+			t.Fatalf("final stats: %v, %v", after, err)
+		}
+		var earliest time.Time
+		var charge int64
+		for i := range after {
+			if after[i].ExpiresAt.Before(minimum) {
+				t.Fatalf("%s expires before minimum", keys[i])
+			}
+			if earliest.IsZero() || after[i].ExpiresAt.Before(earliest) {
+				earliest = after[i].ExpiresAt
+			}
+			if i == 0 || i == 2 {
+				if !after[i].ExpiresAt.Equal(before[i].ExpiresAt) {
+					t.Fatalf("already retained block %s changed", keys[i])
+				}
+			} else {
+				if got := after[i].ExpiresAt.Sub(before[i].ExpiresAt); got != RetentionUnit {
+					t.Fatalf("%s extension = %v", keys[i], got)
+				}
+				charge += before[i].Size * int64(after[i].ExpiresAt.Sub(before[i].ExpiresAt)/time.Second)
+			}
+		}
+		if !expiry.Equal(earliest) {
+			t.Fatalf("deadline = %v, want earliest actual expiry %v", expiry, earliest)
+		}
+		if got, want := meter.Meter.GetStorageByteSeconds(), charge; got != want {
+			t.Fatalf("billed storage byte-seconds = %d, want %d", got, want)
+		}
+		repeat := middleware.NewMeter("repeat-retention")
+		if _, err := protected.RetainBlobDAG(middleware.WithMeter(ctx, repeat), rootID, minimum); err != nil {
+			t.Fatal(err)
+		}
+		if got := repeat.Meter.GetStorageByteSeconds(); got != 0 {
+			t.Fatalf("repeated retention charged %d", got)
+		}
+	})
 	t.Run("retentionTags", func(t *testing.T) {
 		const key = "tagged-object"
 		if err := store.Put(ctx, key, []byte("tagged"), RetentionUnit); err != nil {

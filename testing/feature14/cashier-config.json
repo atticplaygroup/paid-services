@@ -1,0 +1,24 @@
+{
+  "accounts": [{
+    "principal": "fixture",
+    "masterSecretMnemonic": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    "payments": [{
+      "paymentCoin": 1,
+      "paymentEnvironment": 2,
+      "mnemonic": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "autoFaucet": false
+    }, {
+      "paymentCoin": 1,
+      "paymentEnvironment": 3,
+      "mnemonic": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "autoFaucet": false
+    }]
+  }],
+  "defaultProviderDepositAmount": "100000000",
+  "providerMargin": "200000000",
+  "providerBalanceCap": "200000000",
+  "accountOriginOverrides": {
+    "203.0.113.10": "http://203.0.113.10:8080",
+    "203.0.113.11": "http://203.0.113.11:8080"
+  }
+}

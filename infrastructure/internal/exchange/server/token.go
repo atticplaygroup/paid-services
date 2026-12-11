@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 type Token struct {
@@ -21,7 +22,7 @@ type Token struct {
 	CoinEnvironment pb.CoinEnvironment `json:"env"`
 }
 
-func (s *Server) generateJwt(audience string, quantity int64) (string, error) {
+func (s *Server) generateJwt(audience string, quantity int64, coin pb.CoinType, environment pb.CoinEnvironment) (string, error) {
 	claims := &Token{
 		RegisteredClaims: &jwt.RegisteredClaims{
 			Issuer:    s.config.TokenIssuer,
@@ -32,8 +33,8 @@ func (s *Server) generateJwt(audience string, quantity int64) (string, error) {
 			ID:        uuid.NewString(),
 		},
 		Quantity:        quantity,
-		CoinType:        pb.CoinType(s.config.TokenCoinType),
-		CoinEnvironment: pb.CoinEnvironment(s.config.TokenCoinEnvironment),
+		CoinType:        coin,
+		CoinEnvironment: environment,
 	}
 
 	compact, err := s.signToken(claims)
@@ -65,6 +66,20 @@ func (s *Server) BuyPoints(
 		)
 	}
 	req := connectReq.Msg
+	coin := req.GetCoinType()
+	if coin == pb.CoinType_COIN_TYPE_UNSPECIFIED {
+		coin = pb.CoinType_COIN_TYPE_SUI
+	}
+	if coin != pb.CoinType_COIN_TYPE_SUI {
+		return nil, status.Error(codes.InvalidArgument, "unsupported coin type")
+	}
+	environment := s.resolveEnvironment(req.GetCoinEnvironment())
+	if _, err := s.clientForEnvironment(environment); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	// Pass the resolved values through the transaction and the signed receipt.
+	resolved := proto.Clone(req).(*pb.BuyPointsRequest)
+	resolved.CoinType, resolved.CoinEnvironment = coin, environment
 	tx, err := s.store.GetConn().Begin(context.Background())
 	if err != nil {
 		return nil, status.Errorf(
@@ -76,7 +91,7 @@ func (s *Server) BuyPoints(
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	qtx := s.store.WithTx(tx)
 	err = s.store.BuyPointsTx(ctx, qtx, &store.BuyPointsTxParams{
-		Req:            req,
+		Req:            resolved,
 		BuyerPrincipal: session.UserId,
 	})
 	if err != nil {
@@ -86,7 +101,7 @@ func (s *Server) BuyPoints(
 			err,
 		)
 	}
-	jwt, err := s.generateJwt(req.GetAudience(), req.GetAmount())
+	jwt, err := s.generateJwt(req.GetAudience(), req.GetAmount(), coin, environment)
 	if err != nil {
 		return nil, status.Errorf(
 			codes.Internal,

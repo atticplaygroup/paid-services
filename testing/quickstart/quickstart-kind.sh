@@ -8,7 +8,7 @@ source testing/shared/image-env.sh
 QUICKSTART_IMAGE_DIR=$(mktemp -d)
 trap 'rm -rf "$QUICKSTART_IMAGE_DIR"' EXIT
 QUICKSTART_NODE_PLATFORM="linux/$(docker version --format '{{.Server.Arch}}')"
-for image in "$IMAGE_PREFIX/s3-retention-rules:$IMAGE_TAG" "$IMAGE_PREFIX/infrastructure:$IMAGE_TAG" "$IMAGE_PREFIX/outproxy:$IMAGE_TAG" "$IMAGE_PREFIX/cashier:$IMAGE_TAG" chrislusf/seaweedfs:4.48@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d envoyproxy/envoy:v1.33.0 valkey/valkey:8-alpine postgres:16-alpine; do
+for image in "$IMAGE_PREFIX/s3-retention-rules:$IMAGE_TAG" "$IMAGE_PREFIX/infrastructure:$IMAGE_TAG" "$IMAGE_PREFIX/outproxy:$IMAGE_TAG" "$IMAGE_PREFIX/cashier:$IMAGE_TAG" chrislusf/seaweedfs:4.48@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d envoyproxy/envoy:v1.33.0 envoyproxy/envoy:v1.38.3 valkey/valkey:8-alpine postgres:16-alpine; do
   docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
   # Export only the node platform; containerd image indexes may include unpulled platforms.
   docker save --platform "$QUICKSTART_NODE_PLATFORM" -o "$QUICKSTART_IMAGE_DIR/image.tar" "$image"

@@ -1,0 +1,12 @@
+{{- $href := .Destination -}}
+{{- $url := urls.Parse .Destination -}}
+{{- if and (not $url.IsAbs) $url.Path (not (hasPrefix $url.Path "/")) -}}
+  {{- $path := path.Clean (path.Join .Page.File.Dir $url.Path) -}}
+  {{- $fragment := cond $url.Fragment (printf "#%s" $url.Fragment) "" -}}
+  {{- with .Page.GetPage (printf "/%s" $path) -}}
+    {{- $href = printf "%s%s" .RelPermalink $fragment -}}
+  {{- else -}}
+    {{- $href = printf "%s/blob/master/%s%s" .Page.Site.Params.repository $path $fragment -}}
+  {{- end -}}
+{{- end -}}
+<a href="{{ $href | safeURL }}"{{ with .Title }} title="{{ . }}"{{ end }}>{{ .Text | safeHTML }}</a>

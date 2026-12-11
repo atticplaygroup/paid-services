@@ -14,9 +14,9 @@ import (
 const cancelWithdrawalByPrincipal = `-- name: CancelWithdrawalByPrincipal :one
 DELETE FROM withdrawals
 WHERE withdrawal_id = $1
-AND account_id = (SELECT account_id FROM accounts WHERE principal = $2)
+AND account_id IN (SELECT account_id FROM accounts WHERE principal = $2)
 AND processing_withdrawal_id IS NULL
-RETURNING withdrawal_id, account_id, amount, priority_fee
+RETURNING withdrawal_id, account_id, amount, priority_fee, coin_type, coin_environment
 `
 
 type CancelWithdrawalByPrincipalParams struct {
@@ -25,10 +25,12 @@ type CancelWithdrawalByPrincipalParams struct {
 }
 
 type CancelWithdrawalByPrincipalRow struct {
-	WithdrawalID int64
-	AccountID    int64
-	Amount       int64
-	PriorityFee  int64
+	WithdrawalID    int64
+	AccountID       int64
+	Amount          int64
+	PriorityFee     int64
+	CoinType        int32
+	CoinEnvironment int32
 }
 
 func (q *Queries) CancelWithdrawalByPrincipal(ctx context.Context, arg CancelWithdrawalByPrincipalParams) (CancelWithdrawalByPrincipalRow, error) {
@@ -39,6 +41,8 @@ func (q *Queries) CancelWithdrawalByPrincipal(ctx context.Context, arg CancelWit
 		&i.AccountID,
 		&i.Amount,
 		&i.PriorityFee,
+		&i.CoinType,
+		&i.CoinEnvironment,
 	)
 	return i, err
 }
@@ -47,7 +51,7 @@ const cleanOldWithdrawals = `-- name: CleanOldWithdrawals :many
 DELETE FROM processing_withdrawals
 WHERE create_time < $1
 AND withdrawal_status = 'succeeded'
-RETURNING processing_withdrawal_id, transaction_digest, transaction_bcs_type_name, transaction_bcs_bytes, total_priority_fee, withdrawal_status, create_time
+RETURNING processing_withdrawal_id, transaction_digest, transaction_bcs_type_name, transaction_bcs_bytes, total_priority_fee, withdrawal_status, create_time, coin_environment
 `
 
 // 'processing' withdrawals must wait being marked to avoid losing money
@@ -68,6 +72,7 @@ func (q *Queries) CleanOldWithdrawals(ctx context.Context, cleanTime pgtype.Time
 			&i.TotalPriorityFee,
 			&i.WithdrawalStatus,
 			&i.CreateTime,
+			&i.CoinEnvironment,
 		); err != nil {
 			return nil, err
 		}
@@ -94,7 +99,7 @@ func (q *Queries) DeleteUsedExchangeToken(ctx context.Context, tokenID string) (
 
 const listProcessingWithdrawals = `-- name: ListProcessingWithdrawals :many
 SELECT
-  processing_withdrawal_id, transaction_digest, transaction_bcs_type_name, transaction_bcs_bytes, total_priority_fee, withdrawal_status, create_time
+  processing_withdrawal_id, transaction_digest, transaction_bcs_type_name, transaction_bcs_bytes, total_priority_fee, withdrawal_status, create_time, coin_environment
 FROM processing_withdrawals
 WHERE withdrawal_status = 'processing'
 ORDER BY total_priority_fee DESC, create_time
@@ -124,6 +129,7 @@ func (q *Queries) ListProcessingWithdrawals(ctx context.Context, arg ListProcess
 			&i.TotalPriorityFee,
 			&i.WithdrawalStatus,
 			&i.CreateTime,
+			&i.CoinEnvironment,
 		); err != nil {
 			return nil, err
 		}
@@ -137,7 +143,7 @@ func (q *Queries) ListProcessingWithdrawals(ctx context.Context, arg ListProcess
 
 const listWithdrawals = `-- name: ListWithdrawals :many
 SELECT
-  withdrawal_id, account_id, withdraw_address, amount, priority_fee, processing_withdrawal_id, create_time
+  withdrawal_id, account_id, withdraw_address, amount, priority_fee, processing_withdrawal_id, create_time, coin_type, coin_environment
 FROM withdrawals
 WHERE account_id = $1
 ORDER BY create_time
@@ -168,6 +174,8 @@ func (q *Queries) ListWithdrawals(ctx context.Context, arg ListWithdrawalsParams
 			&i.PriorityFee,
 			&i.ProcessingWithdrawalID,
 			&i.CreateTime,
+			&i.CoinType,
+			&i.CoinEnvironment,
 		); err != nil {
 			return nil, err
 		}
@@ -184,7 +192,7 @@ UPDATE withdrawals
   SET
     processing_withdrawal_id = $1
   WHERE withdrawal_id = ANY($2::bigint[])
-  RETURNING withdrawal_id, account_id, withdraw_address, amount, priority_fee, processing_withdrawal_id, create_time
+  RETURNING withdrawal_id, account_id, withdraw_address, amount, priority_fee, processing_withdrawal_id, create_time, coin_type, coin_environment
 `
 
 type ProcessWithdrawalsParams struct {
@@ -209,6 +217,8 @@ func (q *Queries) ProcessWithdrawals(ctx context.Context, arg ProcessWithdrawals
 			&i.PriorityFee,
 			&i.ProcessingWithdrawalID,
 			&i.CreateTime,
+			&i.CoinType,
+			&i.CoinEnvironment,
 		); err != nil {
 			return nil, err
 		}
@@ -245,16 +255,21 @@ func (q *Queries) RedeemExchangeToken(ctx context.Context, arg RedeemExchangeTok
 
 const selectCandidateWithdrawals = `-- name: SelectCandidateWithdrawals :many
 SELECT
-  withdrawal_id, account_id, withdraw_address, amount, priority_fee, processing_withdrawal_id, create_time
+  withdrawal_id, account_id, withdraw_address, amount, priority_fee, processing_withdrawal_id, create_time, coin_type, coin_environment
 FROM withdrawals 
-WHERE processing_withdrawal_id IS NULL
+WHERE processing_withdrawal_id IS NULL AND coin_environment = COALESCE(NULLIF($1::int, 0), 4)
 ORDER BY priority_fee DESC, create_time
-LIMIT $1
+LIMIT $2
 FOR UPDATE SKIP LOCKED
 `
 
-func (q *Queries) SelectCandidateWithdrawals(ctx context.Context, retrieveCount int32) ([]Withdrawal, error) {
-	rows, err := q.db.Query(ctx, selectCandidateWithdrawals, retrieveCount)
+type SelectCandidateWithdrawalsParams struct {
+	CoinEnvironment int32
+	RetrieveCount   int32
+}
+
+func (q *Queries) SelectCandidateWithdrawals(ctx context.Context, arg SelectCandidateWithdrawalsParams) ([]Withdrawal, error) {
+	rows, err := q.db.Query(ctx, selectCandidateWithdrawals, arg.CoinEnvironment, arg.RetrieveCount)
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +285,8 @@ func (q *Queries) SelectCandidateWithdrawals(ctx context.Context, retrieveCount 
 			&i.PriorityFee,
 			&i.ProcessingWithdrawalID,
 			&i.CreateTime,
+			&i.CoinType,
+			&i.CoinEnvironment,
 		); err != nil {
 			return nil, err
 		}
@@ -287,11 +304,12 @@ INSERT INTO processing_withdrawals (
   transaction_bcs_type_name,
   transaction_bcs_bytes,
   total_priority_fee,
-  withdrawal_status
+  withdrawal_status,
+  coin_environment
 ) VALUES (
-  $1, $2, $3, $4, 'processing'
+  $1, $2, $3, $4, 'processing', COALESCE(NULLIF($5::int, 0), 4)
 )
-RETURNING processing_withdrawal_id, transaction_digest, transaction_bcs_type_name, transaction_bcs_bytes, total_priority_fee, withdrawal_status, create_time
+RETURNING processing_withdrawal_id, transaction_digest, transaction_bcs_type_name, transaction_bcs_bytes, total_priority_fee, withdrawal_status, create_time, coin_environment
 `
 
 type SetWithdrawalBatchParams struct {
@@ -299,6 +317,7 @@ type SetWithdrawalBatchParams struct {
 	TransactionBcsTypeName string
 	TransactionBcsBytes    []byte
 	TotalPriorityFee       int64
+	CoinEnvironment        int32
 }
 
 func (q *Queries) SetWithdrawalBatch(ctx context.Context, arg SetWithdrawalBatchParams) (ProcessingWithdrawal, error) {
@@ -307,6 +326,7 @@ func (q *Queries) SetWithdrawalBatch(ctx context.Context, arg SetWithdrawalBatch
 		arg.TransactionBcsTypeName,
 		arg.TransactionBcsBytes,
 		arg.TotalPriorityFee,
+		arg.CoinEnvironment,
 	)
 	var i ProcessingWithdrawal
 	err := row.Scan(
@@ -317,6 +337,7 @@ func (q *Queries) SetWithdrawalBatch(ctx context.Context, arg SetWithdrawalBatch
 		&i.TotalPriorityFee,
 		&i.WithdrawalStatus,
 		&i.CreateTime,
+		&i.CoinEnvironment,
 	)
 	return i, err
 }
@@ -327,7 +348,7 @@ UPDATE processing_withdrawals
     withdrawal_status = 'succeeded'
   WHERE withdrawal_status = 'processing'
   AND transaction_digest = $1
-  RETURNING processing_withdrawal_id, transaction_digest, transaction_bcs_type_name, transaction_bcs_bytes, total_priority_fee, withdrawal_status, create_time
+  RETURNING processing_withdrawal_id, transaction_digest, transaction_bcs_type_name, transaction_bcs_bytes, total_priority_fee, withdrawal_status, create_time, coin_environment
 `
 
 func (q *Queries) SetWithdrawalSuccess(ctx context.Context, transactionDigest string) (ProcessingWithdrawal, error) {
@@ -341,6 +362,7 @@ func (q *Queries) SetWithdrawalSuccess(ctx context.Context, transactionDigest st
 		&i.TotalPriorityFee,
 		&i.WithdrawalStatus,
 		&i.CreateTime,
+		&i.CoinEnvironment,
 	)
 	return i, err
 }
@@ -350,12 +372,14 @@ INSERT INTO withdrawals (
   account_id,
   withdraw_address,
   amount,
-  priority_fee
+  priority_fee,
+  coin_type,
+  coin_environment
 )
-SELECT account_id, $1, $2, $3
+SELECT account_id, $1, $2, $3, coin_type, coin_environment
 FROM accounts
-WHERE principal = $4
-RETURNING withdrawal_id, account_id, withdraw_address, amount, priority_fee, processing_withdrawal_id, create_time
+WHERE principal = $4 AND coin_type = COALESCE(NULLIF($5::int, 0), 1) AND coin_environment = COALESCE(NULLIF($6::int, 0), 4)
+RETURNING withdrawal_id, account_id, withdraw_address, amount, priority_fee, processing_withdrawal_id, create_time, coin_type, coin_environment
 `
 
 type StartWithdrawalParams struct {
@@ -363,6 +387,8 @@ type StartWithdrawalParams struct {
 	Amount          int64
 	PriorityFee     int64
 	Principal       string
+	CoinType        int32
+	CoinEnvironment int32
 }
 
 func (q *Queries) StartWithdrawal(ctx context.Context, arg StartWithdrawalParams) (Withdrawal, error) {
@@ -371,6 +397,8 @@ func (q *Queries) StartWithdrawal(ctx context.Context, arg StartWithdrawalParams
 		arg.Amount,
 		arg.PriorityFee,
 		arg.Principal,
+		arg.CoinType,
+		arg.CoinEnvironment,
 	)
 	var i Withdrawal
 	err := row.Scan(
@@ -381,6 +409,8 @@ func (q *Queries) StartWithdrawal(ctx context.Context, arg StartWithdrawalParams
 		&i.PriorityFee,
 		&i.ProcessingWithdrawalID,
 		&i.CreateTime,
+		&i.CoinType,
+		&i.CoinEnvironment,
 	)
 	return i, err
 }

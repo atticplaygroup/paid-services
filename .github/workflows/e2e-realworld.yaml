@@ -5,6 +5,12 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Test suite to debug; all runs the full workflow
+        type: choice
+        default: all
+        options: [all, payments]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
@@ -30,6 +36,7 @@ jobs:
         with:
           bun-version: 1.4.2
       - name: Check publication failures and local credential isolation
+        if: inputs.suite != 'payments'
         run: bun test testing/realworld/publication.test.ts testing/realworld/credentials.test.ts
       - name: Prepare runner paths
         run: |
@@ -49,6 +56,7 @@ jobs:
       - name: Deploy RealWorld integration workloads
         run: bash testing/realworld/deploy.sh
       - name: Run RealWorld end-to-end tests
+        if: inputs.suite != 'payments'
         run: bash testing/realworld/test.sh
       - name: Deploy exchange-funded browser payment fixture
         run: bash testing/realworld/deploy-payments.sh

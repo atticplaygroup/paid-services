@@ -1,0 +1,66 @@
+name: Feature 12 component checks
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+jobs:
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check signed discovery against MySQL
+        run: |
+          db=$(docker run --detach --rm --publish 127.0.0.1::3306 \
+            --env MYSQL_ROOT_PASSWORD=feature12 --env MYSQL_DATABASE=discovery mysql:8.4)
+          trap 'docker stop "$db" >/dev/null' EXIT
+          for attempt in $(seq 1 60); do
+            if docker exec "$db" mysql -h 127.0.0.1 -uroot -pfeature12 -e 'SELECT 1' discovery >/dev/null 2>&1; then
+              break
+            fi
+            if [[ "$attempt" == 60 ]]; then
+              docker logs "$db"
+              exit 1
+            fi
+            sleep 1
+          done
+          export PAID_DISCOVERY_MYSQL_DSN="root:feature12@tcp($(docker port "$db" 3306/tcp))/discovery"
+          go test -count=1 ./infrastructure/internal/index -run TestDiscoveryWritesToMySQL
+          go test -count=1 ./infrastructure/cmd/index-client -run TestPricePublicationToIndex
+      - name: Check retention and receipts through Kvstore
+        run: go test -count=1 ./infrastructure/internal/kvstore/...
+
+  gateway-and-site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: '0.148.2'
+      - name: Install locked dependencies
+        run: |
+          for package in cashier client-auth ipfs oci papp-gateway papp-sdk router; do
+            (cd "applications/$package" && bun install --frozen-lockfile)
+          done
+          for directory in examples/echo-server testing testing/browser; do
+            (cd "$directory" && bun install --frozen-lockfile)
+          done
+          bun install --cwd testing/feature12/testnet --frozen-lockfile
+          (cd testing/browser && bunx playwright install --with-deps chromium)
+      - name: Test SuiNS redirects, collection discovery, site and Echo
+        run: |
+          bun test applications/papp-gateway/src
+          bun test applications/router/src/discovery.test.ts
+          bun test testing/feature12
+          bun test testing/quickstart/collection-identity.test.ts testing/quickstart/collection-index-fund.test.ts
+          bun test testing/browser/e2e-echo-papp.test.ts

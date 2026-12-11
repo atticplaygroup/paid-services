@@ -101,9 +101,10 @@ availability, and a database reference alone does not keep an object alive.
 
 ## Payment phases
 
-Phase 1 uses CreditBalance fixtures for browser, index, storage and replication
+Phase 1 uses mainnet-only CreditBalance fixtures for browser, index, storage and replication
 identities. Guest browsing means no OIDC account is needed; it still consumes
-paid infrastructure resources. The fixture is for development and testing.
+paid infrastructure resources. Fixture credits never fund devnet or testnet
+accounts. Production providers keep CreditBalance disabled in every environment.
 
 The Phase 2 browser payment test uses a new wallet generated in Chromium. It
 checks that its initial Sui devnet balance is zero, obtains real faucet funds,

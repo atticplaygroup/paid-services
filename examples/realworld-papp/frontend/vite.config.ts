@@ -16,6 +16,12 @@ const overrides = new Map([
   [local(`../baseapp/${path}`), local(`./${replacement}`)] as const)));
 export default defineConfig({
   plugins: [{
+    name: 'combined-demo',
+    transformIndexHtml: {
+      order: 'pre',
+      handler: html => process.env.PAID_COMBINED_DEMO === '1' ? html.replace('/app.tsx', '/demo.ts') : html,
+    },
+  }, {
     name: 'baseapp-integrations',
     enforce: 'pre',
     resolveId(source, importer) {
@@ -29,6 +35,9 @@ export default defineConfig({
     dedupe: Object.keys(dependencies),
     alias: { 'next/router': adapter('router'), 'next/link': adapter('link'), 'next/image': adapter('image'), 'next/head': adapter('head'), 'next-seo': adapter('seo') },
   },
-  define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  define: {
+    'process.env.NODE_ENV': JSON.stringify('production'),
+    __CONDUIT_BASE_PATH__: JSON.stringify(process.env.PAID_COMBINED_DEMO === '1' ? '/conduit' : ''),
+  },
   build: { target: 'es2022' },
 });

@@ -4,7 +4,6 @@ import { createAuthenticatedFetch } from "../../applications/client-auth/src/lib
 import { test, expect } from "bun:test"
 import { checkGatewayCORS } from "./cors.ts"
 import { chromium } from "playwright"
-import { relayDevnetFaucet } from "../../examples/realworld/devnet-faucet.ts"
 
 test("Envoy restricts browser origins without bypassing PAID authentication", async () => {
   for (const url of [
@@ -29,7 +28,7 @@ test("browser funds the exchange from an empty wallet, redeems points, and reads
   const config = await Bun.file(process.env.REALWORLD_CONFIG_FILE!).json()
   const signer = await keyFromFile("oci-provider")
   for (const [name, origin] of [["sql", "http://sql.localhost:18183"], ["objects", "http://objects.localhost:18185"]] as const) {
-    const ad = await signAdvertisement(signer, {functionality:config[name],providers:[{origin,principal:await principal(signer),coinType:1,coinEnvironment:2,price:1,updateTime:new Date().toISOString(),expireTime:new Date(Date.now()+3600000).toISOString()}]})
+    const ad = await signAdvertisement(signer, {functionality:config[name],providers:[{origin,principal:await principal(signer),coinType:1,coinEnvironment:3,price:1,updateTime:new Date().toISOString(),expireTime:new Date(Date.now()+3600000).toISOString()}]})
     await createIndexClient("http://localhost:18184",createAuthenticatedFetch(signer)).advertise({advertisement:fromJson(ProviderAdvertisementSchema,ad)})
   }
   config.indices = ["http://index.localhost:18184"]
@@ -46,7 +45,6 @@ test("browser funds the exchange from an empty wallet, redeems points, and reads
   let faucetCalls = 0
   const server = Bun.serve({ hostname: "127.0.0.1", port: 3001, fetch(request) {
     const path = new URL(request.url).pathname
-    if (path === "/v2/gas") { faucetCalls++; return relayDevnetFaucet(request) }
     if (path === "/ui.html") return new Response(Bun.file("examples/realworld/frontend/index.html"))
     if (path === "/ui-app.js") return new Response(uiScript,{headers:{"content-type":"text/javascript"}})
     if (path === "/config.json") return Response.json(config)
@@ -58,6 +56,10 @@ test("browser funds the exchange from an empty wallet, redeems points, and reads
   try {
     const page = await browser.newPage()
     const endpoints = new Set<string>()
+    page.on("request", request => {
+      const url = new URL(request.url())
+      if (url.origin === "https://faucet.devnet.sui.io" && url.pathname === "/v3/gas" && request.method() === "POST") faucetCalls++
+    })
     page.on("response", response => { if (response.ok()) endpoints.add(new URL(response.url()).pathname) })
     await page.goto("http://localhost:3001")
     await page.waitForFunction(() => typeof (globalThis as any).probe === "function")

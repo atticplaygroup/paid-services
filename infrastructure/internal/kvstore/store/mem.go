@@ -61,7 +61,7 @@ func (m *MemStore) Stat(ctx context.Context, keys ...string) ([]StatResult, erro
 			}
 			ret = append(ret, StatResult{
 				Key: key, Name: utils.FormatName(key), Exists: true,
-				Size: int64(len(obj.data)), Ttl: ttl,
+				Size: int64(len(obj.data)), Ttl: ttl, ExpiresAt: obj.expiresAt,
 			})
 		} else {
 			ret = append(ret, StatResult{

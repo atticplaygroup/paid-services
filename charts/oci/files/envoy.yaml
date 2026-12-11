@@ -17,6 +17,28 @@ static_resources:
                       "@type": type.googleapis.com/envoy.extensions.access_loggers.grpc.v3.HttpGrpcAccessLogConfig
                       common_config:
                         log_name: {{ .Values.env.deductionLogName }}
+                        custom_tags:
+                          - tag: meter_service
+                            metadata:
+                              kind: { route: {} }
+                              metadata_key:
+                                key: paid.meter
+                                path: [{ key: service }]
+                              default_value: ""
+                          - tag: paid_coin_type
+                            metadata:
+                              kind: { request: {} }
+                              metadata_key:
+                                key: envoy.filters.http.ext_authz
+                                path: [{ key: coin_type }]
+                              default_value: ""
+                          - tag: paid_coin_environment
+                            metadata:
+                              kind: { request: {} }
+                              metadata_key:
+                                key: envoy.filters.http.ext_authz
+                                path: [{ key: coin_environment }]
+                              default_value: ""
                         grpc_service:
                           envoy_grpc: { cluster_name: {{ include "oci.name" . }}-meter-deduction }
                       additional_request_headers_to_log:
@@ -45,13 +67,42 @@ static_resources:
                             {{- end }}
                             {{- end }}
                           allow_methods: "GET, POST, OPTIONS"
-                          allow_headers: "authorization, content-type, connect-protocol-version, connect-timeout-ms, grpc-timeout, x-grpc-web, x-user-agent, x-user-id, x-request-id, x-external-request-id"
+                          allow_headers: "authorization, content-type, connect-protocol-version, connect-timeout-ms, grpc-timeout, x-grpc-web, x-user-agent, x-user-id, x-request-id, x-external-request-id, x-paid-price-condition"
                           expose_headers: "grpc-status, grpc-message, grpc-status-details-bin, x-request-id"
                           max_age: "600"
                       {{- end }}
                       routes:
+                        - match: { path: "/.well-known/paid-prices.json" }
+                          route: { cluster: account, timeout: 120s }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        {{- if not .Values.env.exposeCreditBalance }}
+                        - match: { path: "/account.v1.AccountService/CreditBalance" }
+                          direct_response: { status: 404 }
+                        - match: { prefix: "/v1/faucet:credit" }
+                          direct_response: { status: 404 }
+                        {{- end }}
+                        - match: { path: "/.well-known/paid_provider_manifest.json" }
+                          direct_response:
+                            status: 200
+                            body:
+                              inline_string: {{ .Values.env.providerManifest | quote }}
+                          response_headers_to_add:
+                            - header: { key: content-type, value: application/json }
+                            - header: { key: access-control-allow-origin, value: "*" }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
                         - match: { prefix: "/" }
                           route: { cluster: oci, timeout: 120s }
+                          {{- with .Values.env.backendMeterService }}
+                          metadata:
+                            filter_metadata:
+                              paid.meter: { service: {{ . | quote }} }
+                          {{- end }}
                     - name: account
                       domains: {{ include "oci.requiredAccountDomains" . }}
                       {{- if .Values.cors.allowOrigins }}
@@ -67,11 +118,23 @@ static_resources:
                             {{- end }}
                             {{- end }}
                           allow_methods: "GET, POST, OPTIONS"
-                          allow_headers: "authorization, content-type, connect-protocol-version, connect-timeout-ms, grpc-timeout, x-grpc-web, x-user-agent, x-user-id, x-request-id, x-external-request-id"
+                          allow_headers: "authorization, content-type, connect-protocol-version, connect-timeout-ms, grpc-timeout, x-grpc-web, x-user-agent, x-user-id, x-request-id, x-external-request-id, x-paid-price-condition"
                           expose_headers: "grpc-status, grpc-message, grpc-status-details-bin, x-request-id"
                           max_age: "600"
                       {{- end }}
                       routes:
+                        - match: { path: "/.well-known/paid-prices.json" }
+                          route: { cluster: account, timeout: 120s }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        {{- if not .Values.env.exposeCreditBalance }}
+                        - match: { path: "/account.v1.AccountService/CreditBalance" }
+                          direct_response: { status: 404 }
+                        - match: { prefix: "/v1/faucet:credit" }
+                          direct_response: { status: 404 }
+                        {{- end }}
                         - match: { prefix: "/" }
                           route: { cluster: account, timeout: 120s }
                     - name: default
@@ -89,17 +152,46 @@ static_resources:
                             {{- end }}
                             {{- end }}
                           allow_methods: "GET, POST, OPTIONS"
-                          allow_headers: "authorization, content-type, connect-protocol-version, connect-timeout-ms, grpc-timeout, x-grpc-web, x-user-agent, x-user-id, x-request-id, x-external-request-id"
+                          allow_headers: "authorization, content-type, connect-protocol-version, connect-timeout-ms, grpc-timeout, x-grpc-web, x-user-agent, x-user-id, x-request-id, x-external-request-id, x-paid-price-condition"
                           expose_headers: "grpc-status, grpc-message, grpc-status-details-bin, x-request-id"
                           max_age: "600"
                       {{- end }}
                       routes:
+                        - match: { path: "/.well-known/paid-prices.json" }
+                          route: { cluster: account, timeout: 120s }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        {{- if not .Values.env.exposeCreditBalance }}
+                        - match: { path: "/account.v1.AccountService/CreditBalance" }
+                          direct_response: { status: 404 }
+                        - match: { prefix: "/v1/faucet:credit" }
+                          direct_response: { status: 404 }
+                        {{- end }}
                         - match: { prefix: "/account.v1.AccountService/" }
                           route: { cluster: account, timeout: 120s }
                         - match: { prefix: "/v1/faucet:credit" }
                           route: { cluster: account, timeout: 120s }
+                        - match: { path: "/.well-known/paid_provider_manifest.json" }
+                          direct_response:
+                            status: 200
+                            body:
+                              inline_string: {{ .Values.env.providerManifest | quote }}
+                          response_headers_to_add:
+                            - header: { key: content-type, value: application/json }
+                            - header: { key: access-control-allow-origin, value: "*" }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
                         - match: { prefix: "/" }
                           route: { cluster: oci, timeout: 120s }
+                          {{- with .Values.env.backendMeterService }}
+                          metadata:
+                            filter_metadata:
+                              paid.meter: { service: {{ . | quote }} }
+                          {{- end }}
                 http_filters:
                   {{- if .Values.cors.allowOrigins }}
                   - name: envoy.filters.http.cors
@@ -110,8 +202,10 @@ static_resources:
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
                       transport_api_version: V3
+                      route_metadata_context_namespaces: ["paid.meter"]
                       grpc_service:
                         envoy_grpc: { cluster_name: authz-http }
+                        timeout: 2s
                   - name: envoy.filters.http.router
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router

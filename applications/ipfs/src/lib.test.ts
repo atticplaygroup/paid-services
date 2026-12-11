@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test"
 import { packFiles } from "./pack.ts"
-import { createPaidVerifiedFetch, paidBlockBroker, blockFailureDetails } from "./lib.ts"
+import { createPaidVerifiedFetch, paidBlockBroker, blockFailureDetails, findNestedError } from "./lib.ts"
 test("UnixFS directories and chunked files round-trip through the PAID broker", async () => {
   const content = crypto.getRandomValues(new Uint8Array(65000))
   const packed = await packFiles({ "index.html": new TextEncoder().encode("<h1>verified</h1>"), "nested/file.bin": content })
@@ -21,6 +21,16 @@ test("broker rejects a corrupt block before returning it to Helia", async () => 
   } catch (error) {
     expect(blockFailureDetails(error)).toContain("integrity mismatch")
   }
+})
+
+test("paid block reads re-enter authenticated fetch once after a 403", async () => {
+  const packed = await packFiles({ "index.html": new TextEncoder().encode("funded") })
+  const block = packed.blocks.get(packed.root.toString())!
+  let calls = 0
+  const broker = paidBlockBroker({ fetch: (async () =>
+    ++calls === 1 ? new Response(null, { status: 403 }) : new Response(block)) as typeof fetch })
+  expect(await broker.retrieve!(packed.root)).toEqual(block)
+  expect(calls).toBe(2)
 })
 
 test("file loading exposes failed index lookup and empty provider discovery", async () => {
@@ -65,6 +75,29 @@ test("failed downloads remain diagnosable and recover on the same client", async
     const response = await client.fetch(`ipfs://${packed.root}/index.html`)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe("recovered")
+  } finally { await client.stop() }
+})
+
+test("session failures survive verified IPFS reads and the same client recovers after reapproval", async () => {
+  class ApprovalRequired extends Error {}
+  const packed = await packFiles({ "index.html": new TextEncoder().encode("approved") })
+  let approved = false
+  const client = await createPaidVerifiedFetch({
+    objects: {} as any,
+    blockGateway: "https://files.test",
+    fatalError: error => findNestedError(error, nested => nested instanceof ApprovalRequired),
+    fetch: (async input => {
+      if (!approved) throw new ApprovalRequired("approval required")
+      return new Response(packed.blocks.get(new URL(String(input)).pathname.split("/").pop()!))
+    }) as typeof fetch,
+  })
+  try {
+    const url = `ipfs://${packed.root}/index.html`
+    await expect(client.fetch(url)).rejects.toBeInstanceOf(ApprovalRequired)
+    approved = true
+    const response = await client.fetch(url)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe("approved")
   } finally { await client.stop() }
 })
 test("Helia skips an unreachable index, discovers providers through SQL and reads S3 directly", async () => {

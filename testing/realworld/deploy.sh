@@ -56,7 +56,6 @@ containers=[j['spec']['jobTemplate']['spec']['template']['spec']['containers'][0
 spec=jobs[0]['spec']['jobTemplate']['spec']['template']['spec']
 c=containers[0]
 env={e['name']:e for container in containers for e in container.get('env',[])}
-env['HTTP_PROXY']={'name':'HTTP_PROXY','value':'http://puller-outproxy.puller-ns.svc.cluster.local:9090'}
 c['env']=list(env.values())
 c['command']=['bash','-uc','while true; do /usr/local/bin/sync.sh && IMPORT_MODE=follow /usr/local/bin/import.sh; sleep 3; done']
 spec['restartPolicy']='Always'

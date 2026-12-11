@@ -7,7 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { packFiles, publishBlocks } from "../../applications/ipfs/src/pack.ts"
 import { createGateway } from "../../applications/papp-gateway/src/server.ts"
 import { signManifest, publishManifest } from "../../proposer/app-packer/papp.ts"
-import { createUserServer } from "../../applications/user-server/src/lib.ts"
+import { createUserServer } from "../fixtures/legacy-user-server.ts"
 import { DirectAccessTokenProvider, createAuthenticatedFetch } from "../../applications/client-auth/src/lib.ts"
 import { pappId, type PappManifest } from "../../applications/papp-sdk/src/lib.ts"
 import { keyFromFile, principal, fund, index, storage, advertise, signAdvertisement } from "../routing/helpers.ts"
@@ -23,7 +23,7 @@ export async function setupGateway(config: GatewayConfig, customer: CryptoKeyPai
   const certPath = options.tls?.cert ?? dir + "/cert.pem", keyPath = options.tls?.key ?? dir + "/key.pem"
   const ca = dir + "/ca.pem"
   if (!options.tls) {
-    await Bun.write(dir + "/server.ext", "subjectAltName=DNS:localhost,DNS:paid.localhost,DNS:*.paid.localhost\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n")
+    await Bun.write(dir + "/server.ext", "subjectAltName=DNS:localhost,DNS:config.localhost,DNS:paid.localhost,DNS:*.paid.localhost\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n")
     for (const args of [
       ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", dir + "/ca-key.pem", "-out", ca, "-days", "2", "-subj", "/CN=PAID fixture CA", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
       ["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", keyPath, "-out", dir + "/server.csr", "-subj", "/CN=paid.localhost"],
@@ -89,7 +89,19 @@ export async function setupGateway(config: GatewayConfig, customer: CryptoKeyPai
   const gatewayOptions = { gateway: "paid.localhost", worker: await Bun.file(dir + "/sw.js").text(), blockGateway: undefined as string | undefined }
   const app = createGateway(gatewayOptions)
   let bounces = 0
-  servers.push(Bun.serve({ hostname: "0.0.0.0", port: 3003, tls, fetch(request) { if (new URL(request.url).hostname.startsWith("config.")) bounces++; return app(request) } }))
+  let deployedRequests = 0
+  const deployedGateway = process.env.PAPP_DEPLOYED_GATEWAY
+  servers.push(Bun.serve({ hostname: "0.0.0.0", port: 3003, tls, fetch(request) {
+    const url = new URL(request.url)
+    if (url.hostname.startsWith("config.")) bounces++
+    // The Kubo comparison uses its local block gateway. The PAID journey can
+    // instead use the Helm-deployed gateway through its public Envoy.
+    if (!deployedGateway || gatewayOptions.blockGateway) return app(request)
+    deployedRequests++
+    const headers = new Headers(request.headers)
+    headers.set("host", url.host)
+    return fetch(deployedGateway + url.pathname + url.search, { method: request.method, headers, body: request.body, redirect: "manual", decompress: false })
+  } }))
   async function configure(page: Page) {
     await page.goto(base);
     await page.getByLabel("User server address").fill("https://localhost:3002");
@@ -111,6 +123,7 @@ export async function setupGateway(config: GatewayConfig, customer: CryptoKeyPai
   return {
     base, id, proposer, spki, ca, tls, calls, configure,
     get configurationBounces() { return bounces },
+    get deployedRequests() { return deployedRequests },
     get user() { return user },
     restartUser() { user.close(); user = createUserServer(userOptions) },
     setUserOnline(online: boolean) { userOnline = online },

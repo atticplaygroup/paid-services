@@ -75,7 +75,7 @@ describe("routing through metered party gateways", () => {
     await expect(createIndexClient(index).searchProvider({})).rejects.toThrow()
   })
   it("rejects tampered advertisements and excessive expiry", async () => {
-    const provider = { origin: oci, principal: await principal(providerKey), coinType: 1, coinEnvironment: 4, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 3600000).toISOString() }
+    const provider = { origin: oci, principal: await principal(providerKey), coinType: 1, coinEnvironment: 1, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 3600000).toISOString() }
     const valid = await signAdvertisement(key, { functionality: fixture.functionality, providers: [provider] })
     const post = (a: any) => advertise(key, a)
     await expect(post({ ...valid, providers: [{ ...provider, price: 99 }] })).rejects.toMatchObject({ code: Code.PermissionDenied })
@@ -115,7 +115,7 @@ describe("routing through metered party gateways", () => {
   it("expired advertisements are excluded without requiring storage cleanup", async () => {
     const expiring = await generateKeyPair("ES256")
     await fund(expiring, index)
-    const ad = await signAdvertisement(expiring, { functionality: fixture.functionality, providers: [{ origin: "http://expired.example", principal: await principal(expiring), coinType: 1, coinEnvironment: 4, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 1200).toISOString() }] })
+    const ad = await signAdvertisement(expiring, { functionality: fixture.functionality, providers: [{ origin: "http://expired.example", principal: await principal(expiring), coinType: 1, coinEnvironment: 1, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 1200).toISOString() }] })
     expect((await advertise(expiring, ad)).ingressTime).toBeDefined()
     await Bun.sleep(1500)
     const res = await search(key, { functionality: fixture.functionality, providerScorings: [fixture.scoring] })

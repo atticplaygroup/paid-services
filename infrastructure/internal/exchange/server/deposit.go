@@ -47,7 +47,12 @@ func (s *Server) Deposit(ctx context.Context, connectReq *connect.Request[pb.Dep
 			s.config.MaxExpirationExtension,
 		)
 	}
-	senderInfo, err := s.paymentClient.CheckDeposit(
+	environment := s.resolveEnvironment(req.GetCoinEnvironment())
+	client, err := s.clientForEnvironment(environment)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	senderInfo, err := client.CheckDeposit(
 		ctx, req.GetProof().GetChainDigest(), int(s.config.MaxDepositEpochGap),
 	)
 	if err != nil {
@@ -153,7 +158,9 @@ func (s *Server) Deposit(ctx context.Context, connectReq *connect.Request[pb.Dep
 	account, err := s.store.DoUpsertAccountWithTx(
 		ctx, qtx, &store.UpsertAccountTxParams{
 			UpsertAccountParams: db.UpsertAccountParams{
-				Principal: session.UserId,
+				Principal:       session.UserId,
+				CoinType:        int32(pb.CoinType_COIN_TYPE_SUI),
+				CoinEnvironment: int32(environment),
 				Ttl: pgtype.Interval{
 					Microseconds: req.GetTtl().AsDuration().Microseconds(),
 					Valid:        true,

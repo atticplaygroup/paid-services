@@ -1,0 +1,14 @@
+image:
+  repository: ghcr.io/atticplaygroup/paid-services/infrastructure
+  tag: ""
+  pullPolicy: IfNotPresent
+schedule: "19 * * * *"
+signingSecret: ""
+cashier:
+  address: ""
+  principal: ""
+publication:
+  lifetime: 24h
+  indices: []
+  advertisements: []
+  priceSources: {} # map advertised provider origin to its price-discovery origin

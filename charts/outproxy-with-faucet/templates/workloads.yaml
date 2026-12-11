@@ -96,7 +96,11 @@ spec:
   type: {{ .Values.serviceType }}
   selector: { app: {{ (include "outproxy-with-faucet.fullname" .) }} }
   ports:
+    {{- if .Values.exposePlaintext }}
     - { name: proxy, port: {{ .Values.port }}, targetPort: proxy }
+    {{- else if not .Values.proxyTls.enabled }}
+    {{- fail "proxyTls.enabled is required when exposePlaintext=false" }}
+    {{- end }}
     {{- if .Values.proxyTls.enabled }}
     - { name: proxy-tls, port: {{ .Values.proxyTls.port }}, targetPort: proxy-tls }
     {{- end }}

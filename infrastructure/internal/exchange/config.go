@@ -2,6 +2,7 @@ package exchange
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -21,8 +22,10 @@ type Config struct {
 	WithdrawCheckStatusCount int32  `mapstructure:"WITHDRAW_CHECK_STATUS_COUNT"`
 	WalletMnemonic           string `mapstructure:"WALLET_MNEMONIC"`
 	WalletSigner             signer.Signer
-	SuiNetwork               string `mapstructure:"SUI_NETWORK"`
-	TokenSigningSeed         string `mapstructure:"TOKEN_SIGNING_SEED"`
+	SuiNetwork               string            `mapstructure:"SUI_NETWORK"`
+	SuiNetworkWalletsJSON    string            `mapstructure:"SUI_NETWORK_WALLETS"`
+	SuiNetworkWallets        map[string]string `mapstructure:"-"`
+	TokenSigningSeed         string            `mapstructure:"TOKEN_SIGNING_SEED"`
 	TokenSigningPrivateKey   ed25519.PrivateKey
 	TokenSigningKeyId        string
 	TokenIssuer              string `mapstructure:"TOKEN_ISSUER"`
@@ -59,7 +62,7 @@ func LoadConfig(path string) (config Config) {
 	}
 	viper.SetConfigType("env")
 	viper.AutomaticEnv()
-	for _, key := range []string{"TOKEN_SIGNING_SEED", "WALLET_MNEMONIC"} {
+	for _, key := range []string{"TOKEN_SIGNING_SEED", "WALLET_MNEMONIC", "SUI_NETWORK_WALLETS"} {
 		_ = viper.BindEnv(key)
 	}
 	viper.SetDefault("GRPC_PORT", 8080)
@@ -103,6 +106,11 @@ func LoadConfig(path string) (config Config) {
 		log.Fatalf("load mnemonic: %v", err)
 	}
 	config.WalletSigner = *signer
+	if config.SuiNetworkWalletsJSON != "" {
+		if err := json.Unmarshal([]byte(config.SuiNetworkWalletsJSON), &config.SuiNetworkWallets); err != nil {
+			log.Fatalf("invalid SUI_NETWORK_WALLETS: %v", err)
+		}
+	}
 
 	return
 }

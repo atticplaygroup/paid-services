@@ -1,0 +1,6 @@
+dependencies:
+- name: index
+  repository: file://../index
+  version: 0.1.0
+digest: sha256:09ba477c6a9d53eb98a9826f2612985edc4640c5598333fde5c93164bd1fa036
+generated: "2026-11-27T07:48:40.691081962Z"

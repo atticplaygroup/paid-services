@@ -7,7 +7,7 @@ import type { CashierConfig, PaymentConfig } from "./config.js"
 import type { CashierDeps } from "./cashier.js"
 import { base64UrlDecode, base64UrlNoPadding, importDpopKeyPair, importDpopSeed, providerId, thumbprintFromJwk } from "./identity.js"
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf"
-import { GetBalanceResponseSchema } from "./proto/gen/es/account/v1/account_pb.js"
+import { GetBalanceRequestSchema, GetBalanceResponseSchema, GetMarginRequestSchema, GetMarginResponseSchema } from "./proto/gen/es/account/v1/account_pb.js"
 import {
   ProviderManifestSchema,
   ProviderExchangeSchema,
@@ -21,6 +21,7 @@ import {
   ListPaymentMethodsResponseSchema,
   PaymentCoin,
   PaymentEnvironment,
+  CoinEnvironment,
 } from "./proto/gen/es/exchange/v1/exchange_pb.js"
 import { DepositOrCreateAccountRequestSchema, DepositOrCreateAccountResponseSchema } from "./proto/gen/es/account/v1/account_pb.js"
 import { TimestampSchema } from "@bufbuild/protobuf/wkt"
@@ -303,6 +304,39 @@ describe("cashier funding flow", () => {
 
 
 describe("cashier provider funding flow", () => {
+  it.each([[5n, 12n, 4n, 5n], [20n, 12n, 4n, 8n]] as const)("tops up the chosen environment to its bounded target", async (margin, cap, initial, expected) => {
+    const devnet: PaymentConfig = { ...payment, paymentEnvironment: PaymentEnvironment.DEVNET }
+    const requests: bigint[] = []
+    const fetch: CashierDeps["fetch"] = async (input, init) => {
+      const url = String(input)
+      const data = init?.body instanceof Uint8Array ? init.body : new Uint8Array()
+      if (url.includes("/.well-known/paid_provider_manifest.json")) return new Response(await signedProviderManifest("https://exchange.example", PaymentEnvironment.DEVNET), { headers: { "Content-Type": "application/json" } })
+      if (url.endsWith("/GetMargin")) {
+        expect(fromBinary(GetMarginRequestSchema, data).coinEnvironment).toBe(CoinEnvironment.DEVNET)
+        return new Response(toBinary(GetMarginResponseSchema, create(GetMarginResponseSchema, { margin })), { headers: { "Content-Type": "application/proto" } })
+      }
+      if (url.endsWith("/GetBalance")) {
+        expect(fromBinary(GetBalanceRequestSchema, data).coinEnvironment).toBe(CoinEnvironment.DEVNET)
+        const balance = url.includes("account.exchange.example") ? 100n : initial
+        return new Response(toBinary(GetBalanceResponseSchema, create(GetBalanceResponseSchema, { balance })), { headers: { "Content-Type": "application/proto" } })
+      }
+      if (url.endsWith("/BuyPoints")) {
+        const purchase = fromBinary(BuyPointsRequestSchema, data)
+        expect(purchase.coinEnvironment).toBe(CoinEnvironment.DEVNET)
+        const condition = JSON.parse(new Headers(init?.headers).get("x-paid-price-condition") ?? "{}")
+        expect(condition.devnet.enabled).toBe(true)
+        expect(condition.testnet).toBeUndefined()
+        requests.push(purchase.amount)
+        return new Response(toBinary(BuyPointsResponseSchema, create(BuyPointsResponseSchema, { token: "receipt" })), { headers: { "Content-Type": "application/proto" } })
+      }
+      if (url.endsWith("/DepositOrCreateAccount")) return new Response(toBinary(DepositOrCreateAccountResponseSchema, create(DepositOrCreateAccountResponseSchema, {})), { headers: { "Content-Type": "application/proto" } })
+      throw new Error(`unexpected ${url}`)
+    }
+    const cashier = new Cashier({ ...config, multiEnvironment: true, providerMargin: 4n, providerBalanceCap: cap, accounts: [{ ...config.accounts[0], payments: [devnet] }] }, { fetch })
+    await cashier.getAccessToken({ htu: "https://provider.example/value", htm: "GET", preferredPaymentCoin: PaymentCoin.SUI, preferredPaymentEnvironment: PaymentEnvironment.DEVNET }, USER_ID)
+    expect(requests).toEqual([expected])
+  })
+
   it.each(["http://exchange.example:8088", "https://exchange.example:8443"])("buys usage tokens at the advertised origin %s and deposits them to the provider", async (exchangeOrigin) => {
     const balanceResponses = new Map<string, bigint>([
       ["https://account.provider.example/account.v1.AccountService/GetBalance", 0n],
@@ -354,6 +388,7 @@ describe("cashier provider funding flow", () => {
         const headers = init?.headers instanceof Headers ? init.headers : new Headers(init?.headers)
         expect(headers.get("Authorization")).toStartWith("Bearer ")
         expect(headers.get("x-request-id")).not.toBe(REQUEST_ID)
+        balanceResponses.set("https://account.provider.example/account.v1.AccountService/GetBalance", 10n)
         return new Response(toBinary(DepositOrCreateAccountResponseSchema, create(DepositOrCreateAccountResponseSchema, {})), { status: 200, headers: { "Content-Type": "application/proto" } })
       }
       if (url.includes("/.well-known/paid_provider_manifest.json")) {
@@ -373,16 +408,19 @@ describe("cashier provider funding flow", () => {
       },
     })
     const deposits: { provider: string; amount: bigint }[] = []
-    const app = createCashierApp(config, { fetch, suiClientFactory, onProviderDeposit: event => { deposits.push(event) } })
-    const response = await post(app, "/cashier.v1.CashierService/GetAccessToken", { htu: "http://provider.example/path", htm: "GET" }, { "x-user-id": USER_ID, "x-request-id": REQUEST_ID })
-    if (response.status !== 200) console.log("response", response.status, await response.text())
-    expect(response.status).toBe(200)
+    const requestToken = () => {
+      const app = createCashierApp(config, { fetch, suiClientFactory, onProviderDeposit: event => { deposits.push(event) } })
+      return post(app, "/cashier.v1.CashierService/GetAccessToken", { htu: "http://provider.example/path", htm: "GET" }, { "x-user-id": USER_ID, "x-request-id": REQUEST_ID })
+    }
+    const responses = await Promise.all([requestToken(), requestToken()])
+    expect(responses.map(response => response.status)).toEqual([200, 200])
     expect(deposits).toEqual([{ provider: providerManifestId!, amount: 10n }])
   })
 
-  it("caps the purchased amount at the exchange balance", async () => {
+  it.each([[0n, undefined, 7n, 200], [-6n, undefined, 7n, 200], [0n, 3n, 3n, 200], [-6n, 3n, undefined, 400]] as const)("respects exchange balance and deposit limit for provider balance %s", async (providerBalance, limit, expectedAmount, expectedStatus) => {
+    const providerBalanceURL = "https://account.provider.example/account.v1.AccountService/GetBalance"
     const balanceResponses = new Map<string, bigint>([
-      ["https://account.provider.example/account.v1.AccountService/GetBalance", 0n],
+      [providerBalanceURL, providerBalance],
       ["https://account.exchange.example/account.v1.AccountService/GetBalance", 7n],
     ])
     let purchasedAmount: bigint | undefined
@@ -399,15 +437,16 @@ describe("cashier provider funding flow", () => {
         return new Response(toBinary(BuyPointsResponseSchema, create(BuyPointsResponseSchema, { token: "usage-token" })), { status: 200, headers: { "Content-Type": "application/proto" } })
       }
       if (url.endsWith("/DepositOrCreateAccount")) {
+        balanceResponses.set(providerBalanceURL, providerBalance + purchasedAmount!)
         return new Response(toBinary(DepositOrCreateAccountResponseSchema, create(DepositOrCreateAccountResponseSchema, {})), { status: 200, headers: { "Content-Type": "application/proto" } })
       }
       if (url.includes("/.well-known/paid_provider_manifest.json")) return new Response(await signedProviderManifest(), { status: 200, headers: { "Content-Type": "application/json" } })
       throw new Error(`unexpected URL: ${url}`)
     }
-    const app = createCashierApp(config, { fetch })
+    const app = createCashierApp(config, { fetch, ...(limit === undefined ? {} : { providerDepositLimit: () => limit }) })
     const response = await post(app, "/cashier.v1.CashierService/GetAccessToken", { htu: "http://provider.example/path", htm: "GET" }, { "x-user-id": USER_ID, "x-request-id": REQUEST_ID })
-    expect(response.status).toBe(200)
-    expect(purchasedAmount).toBe(7n)
+    expect(response.status).toBe(expectedStatus)
+    expect(purchasedAmount).toBe(expectedAmount)
   })
 })
 
@@ -419,17 +458,19 @@ describe("cashier exchange deposit", () => {
     { name: "failed confirmation", enabled: false, initial: 0n, faucetFails: false },
     { name: "disabled", enabled: false, initial: 0n, faucetFails: false },
     { name: "empty wallet", enabled: true, initial: 0n, faucetFails: false },
+    { name: "devnet multi-env", enabled: true, initial: 0n, faucetFails: false },
+    { name: "testnet multi-env", enabled: true, initial: 0n, faucetFails: false },
     { name: "delayed funds", enabled: true, initial: 0n, faucetFails: false },
     { name: "funded wallet", enabled: true, initial: 1_000_000_000n, faucetFails: false },
     { name: "faucet unavailable", enabled: true, initial: 0n, faucetFails: true },
   ]) it(`transfers with lazy faucet: ${scenario.name}`, async () => {
     const environment = scenario.name === "mainnet" ? PaymentEnvironment.MAINNET
-      : scenario.name === "testnet" ? PaymentEnvironment.TESTNET
-      : scenario.name === "devnet" ? PaymentEnvironment.DEVNET : PaymentEnvironment.LOCALNET
+      : scenario.name.startsWith("testnet") ? PaymentEnvironment.TESTNET
+      : scenario.name.startsWith("devnet") ? PaymentEnvironment.DEVNET : PaymentEnvironment.LOCALNET
     let walletBalance = scenario.initial
     let faucetCalls = 0
     let pendingBalanceReads = 0
-    const scenarioConfig = { ...config, accounts: [{ ...config.accounts[0], payments: [{ ...payment, paymentEnvironment: environment, autoFaucet: scenario.enabled, suiRpcUrl: "http://wallet-rpc.example:9000" }] }] }
+    const scenarioConfig = { ...config, multiEnvironment: scenario.name.endsWith("multi-env"), accounts: [{ ...config.accounts[0], payments: [{ ...payment, paymentEnvironment: environment, autoFaucet: scenario.enabled, suiRpcUrl: "http://wallet-rpc.example:9000" }] }] }
 
     const balanceResponses = new Map<string, bigint>([
       ["https://account.provider.example/account.v1.AccountService/GetBalance", 0n],
@@ -441,6 +482,7 @@ describe("cashier exchange deposit", () => {
     let recipient: string | undefined
     const fetch: CashierDeps["fetch"] = async (input, init) => {
       const url = input instanceof URL ? input.href : String(input)
+      if (url.endsWith("/GetMargin")) return new Response(toBinary(GetMarginResponseSchema, create(GetMarginResponseSchema, { margin: 0n })), { headers: { "Content-Type": "application/proto" } })
       if (url.endsWith("/GetBalance")) {
         const balance = balanceResponses.get(url)
         if (balance === undefined) throw new Error(`unexpected balance URL: ${url}`)
@@ -549,3 +591,44 @@ describe("cashier exchange deposit", () => {
     expect(depositProof?.signature).toBeDefined()
   })
 })
+
+it("signs provider feedback with the funded provider identity and public gateway", async () => {
+  const fetch: CashierDeps["fetch"] = async () => new Response(toBinary(GetBalanceResponseSchema, create(GetBalanceResponseSchema, { balance: 1n })), { headers: { "Content-Type": "application/proto" } })
+  const cashier = new Cashier({ ...config, accountOriginOverrides: { "provider.example": "https://accounts.example" } }, { fetch })
+  const access = await cashier.getAccessToken({ htu: "https://provider.example/value", htm: "GET", preferredPaymentCoin: payment.paymentCoin, preferredPaymentEnvironment: payment.paymentEnvironment }, USER_ID)
+  const feedback = await cashier.getFeedbackAccess("https://provider.example", USER_ID)
+  expect(feedback.origin).toBe("https://provider.example")
+  expect(feedback.proof.split(".")[0]).toBe(access.accessToken.split(".")[0])
+  const claims = JSON.parse(new TextDecoder().decode(base64UrlDecode(feedback.proof.split(".")[1])))
+  expect(claims.htu).toBe("https://provider.example/account.v1.AccountService/GetMeterFeedback")
+  expect(claims.htm).toBe("POST")
+})
+
+it("public-network wallet funding uses the SDK V3 proof-of-work protocol", async () => {
+  const { argon2dAsync } = await import("@noble/hashes/argon2.js")
+  let challenge: any, verified = 0
+  // Component fixture only: production SDK performs the proof computation and requests.
+  const faucet = Bun.serve({ port: 0, async fetch(request) {
+    const url = new URL(request.url)
+    if (url.pathname === "/v3/challenge") {
+      challenge = { version: 1, domain: "sui-faucet-pow/1", algorithm: "argon2d", argon2Version: 19, salt: "sui-faucet-pow-1", memorySize: 8192, iterations: 1, parallelism: 1, hashLength: 32, chainId: "1".repeat(32), checkpointSeq: "1", checkpointDigest: "1".repeat(32), randomBytes: "AQID", faucetAddress: "0x" + "1".repeat(64), recipient: url.searchParams.get("recipient"), difficulty: "2", threshold: "9223372036854775808", windowSeconds: 30, amountMist: "1000" }
+      return Response.json(challenge)
+    }
+    expect(url.pathname).toBe("/v3/gas")
+    const proof = await request.json() as { recipient: string; nonce: string; hashHex: string }
+    const preimage = [challenge.domain, challenge.chainId, challenge.checkpointSeq, challenge.checkpointDigest, challenge.randomBytes, challenge.faucetAddress, challenge.recipient, proof.nonce].join("\n")
+    const hash = await argon2dAsync(preimage, challenge.salt, { version: 19, m: 8192, t: 1, p: 1, dkLen: 32 })
+    expect(proof.hashHex).toBe(Buffer.from(hash).toString("hex"))
+    expect(proof.recipient).toBe(challenge.recipient)
+    expect(new DataView(hash.buffer, hash.byteOffset, hash.byteLength).getBigUint64(0)).toBeLessThan(BigInt(challenge.threshold))
+    verified++
+    return Response.json({ status: "success", digest: "1".repeat(32), recipient: proof.recipient, amountMist: "1000", difficulty: "2" })
+  } })
+  try {
+    for (const environment of [PaymentEnvironment.DEVNET, PaymentEnvironment.TESTNET]) {
+      const cashier = new Cashier({ ...config, accounts: [{ ...config.accounts[0], payments: [{ ...payment, paymentEnvironment: environment, suiFaucetUrl: faucet.url.href }] }] })
+      await cashier.getFunds({ preferredPaymentCoin: PaymentCoin.SUI, preferredPaymentEnvironment: environment }, USER_ID)
+    }
+    expect(verified).toBe(2)
+  } finally { faucet.stop(true) }
+}, 10000)

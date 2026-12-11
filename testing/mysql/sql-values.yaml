@@ -1,3 +1,6 @@
+env:
+  # Mainnet financial component fixture only.
+  exposeCreditBalance: true
 mysqlHttp:
   enabled: true
   adminDsn: root:root@tcp(mysql-replica:3306)/
@@ -12,6 +15,7 @@ meter:
     host: replica-meter-redis
     address: replica-meter-redis:6379
   account:
+    validCoinEnvironment: 1
     validAudience: mysql-replica
     faucetMode: true
   priceSeed:

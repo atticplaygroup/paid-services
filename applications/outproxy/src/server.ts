@@ -86,6 +86,14 @@ export async function createApp(overrideConfig?: Config) {
     headers.delete("upgrade")
     headers.delete("connection")
 
+    // The sponsored proxy's Cashier requests devnet funds. Preserve caller
+    // conditions, including caps and an environment selected upstream.
+    if (!headers.has("x-paid-price-condition")) {
+      headers.set("x-paid-price-condition", JSON.stringify({ coinType: 1, devnet: {
+        enabled: true, priceConditions: [1, 2, 3, 4, 5, 6, 7].map(meterType => ({ meterType, useMarketPrice: true })),
+      } }))
+    }
+
     try {
       const accessToken = await tokenProvider.getAccessToken({ url: targetUrl, method, headers })
       headers.set("Authorization", `Bearer ${accessToken}`)

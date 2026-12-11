@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="{{ .Site.Language.LanguageCode }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ if not .IsHome }}{{ .LinkTitle }} · {{ end }}{{ .Site.Title }}</title>
+  <link rel="stylesheet" href="{{ "css/site.css" | relURL }}">
+</head>
+<body>
+  <header class="site-header">
+    <nav class="shell" aria-label="Main navigation">
+      <a class="brand" href="{{ .Site.Home.RelPermalink }}">PAID Services</a>
+      <a href="{{ (.Site.GetPage "/docs").RelPermalink }}">Docs</a>
+      <a href="{{ (.Site.GetPage "/docs/quickstart").RelPermalink }}">Quickstart</a>
+    </nav>
+  </header>
+  <main class="shell" id="main">{{ block "main" . }}{{ end }}</main>
+</body>
+</html>

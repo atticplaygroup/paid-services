@@ -9,6 +9,9 @@ envoyImage:
   tag: v1.38.3
   pullPolicy: IfNotPresent
 fullnameOverride: ""
+retention:
+  signingSecret: "" # existing Secret with tls.crt (full chain) and tls.key
+  origins: []
 s3:
   # External S3 is the production default; embedded storage is opt-in.
   enabled: false
@@ -54,6 +57,7 @@ s3:
     storageClass: ""
 redisAddress: "" # kvstore-redis:6379
 env:
+  exposeCreditBalance: false
   tlsSecretName: ""
   validAudience: "" # bahi5mayseakgxo3yvoqqco7lttd7c7mzxvos4f45ffo4jv27fgctrrgc2rv3s
   validCoinType: 1

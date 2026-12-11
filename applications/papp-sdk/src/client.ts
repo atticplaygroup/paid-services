@@ -5,6 +5,7 @@ export interface PaidClientConfig {
   indices: string[]
   providerScorings: Functionality[]
   timeoutMs?: number
+  recursiveDiscovery?: boolean
 }
 
 /** Shared client for library consumers and service-worker adapters.
@@ -14,6 +15,7 @@ export function createPaidClient(config: PaidClientConfig, credentials: CryptoKe
   const authenticatedFetch = createAuthenticatedFetch(credentials, transport)
   const routing = {
     indices: config.indices,
+    recursiveDiscovery: config.recursiveDiscovery,
     providerRanker: createAverageScoreRanker(config),
     discoveryFetch: authenticatedFetch,
     timeoutMs: config.timeoutMs ?? 35000,

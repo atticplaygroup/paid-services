@@ -1,0 +1,6 @@
+{{ define "main" }}
+<article class="document">
+  <nav class="breadcrumb" aria-label="Documentation"><a href="{{ (.Site.GetPage "/docs").RelPermalink }}">Docs</a> / <a href="{{ .Parent.RelPermalink }}">{{ .Parent.LinkTitle }}</a></nav>
+  {{ .Content }}
+</article>
+{{ end }}

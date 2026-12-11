@@ -1,0 +1,67 @@
+name: Feature 12 website and Echo
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') }}
+
+jobs:
+  website-echo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      IMAGE_PREFIX: ${{ vars.IMAGE_PREFIX || 'ghcr.io/atticplaygroup/paid-services' }}
+      IMAGE_TAG: ${{ github.sha }}
+      CLUSTER_NAME: feature12-site-${{ github.run_id }}-${{ github.run_attempt }}
+      DOCKER_BUILDKIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Install testnet registration dependencies
+        run: bun install --cwd testing/feature12/testnet --frozen-lockfile
+      - name: Check faucet failure handling
+        run: node --test testing/feature12/testnet/funding.test.mjs
+      - uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: '0.148.2'
+      - name: Prepare kubeconfig
+        run: printf 'KUBECONFIG=%s/feature12-site.kubeconfig\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: Azure/setup-helm@v4
+        with:
+          version: v3.18.6
+      - uses: helm/kind-action@v1.13.0
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          kubeconfig: ${{ env.KUBECONFIG }}
+          node_image: kindest/node:v1.34.0
+          kubectl_version: v1.34.0
+      - name: Build the scenario images
+        run: |
+          mkdir -p "$RUNNER_TEMP/feature12-hugo"
+          cp "$(command -v hugo)" "$RUNNER_TEMP/feature12-hugo/hugo"
+          docker build -f docker/infrastructure.Dockerfile -t "$IMAGE_PREFIX/infrastructure:$IMAGE_TAG" .
+          docker build -f docker/cashier.Dockerfile -t "$IMAGE_PREFIX/cashier:$IMAGE_TAG" .
+          docker build -f docker/papp-gateway.Dockerfile -t "$IMAGE_PREFIX/papp-gateway:$IMAGE_TAG" .
+          docker build -f docker/echo-server.Dockerfile -t "$IMAGE_PREFIX/echo-server:$IMAGE_TAG" .
+          docker build -f docker/s3-retention-rules.Dockerfile -t "$IMAGE_PREFIX/s3-retention-rules:$IMAGE_TAG" .
+          docker build --build-context "hugo=$RUNNER_TEMP/feature12-hugo" -f testing/feature12/Dockerfile.deployed -t "$IMAGE_PREFIX/feature12-browser:$IMAGE_TAG" .
+      - name: Publish and test website, Echo and SuiNS alias
+        run: bash testing/feature12/deploy-site.sh
+      - name: Failure diagnostics
+        if: failure()
+        run: |
+          for namespace in feature12-index feature12-storage feature12-echo feature12-gateway feature12-suins; do
+            kubectl -n "$namespace" get pods,jobs,events -o wide || true
+            kubectl -n "$namespace" describe pods || true
+            for pod in $(kubectl -n "$namespace" get pods -o name); do kubectl -n "$namespace" logs "$pod" --all-containers --tail=100 || true; done
+          done

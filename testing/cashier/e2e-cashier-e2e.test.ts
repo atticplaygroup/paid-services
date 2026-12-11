@@ -6,7 +6,7 @@ import { create } from "../../applications/cashier/node_modules/@bufbuild/protob
 import { CID } from "multiformats/cid"
 import { sha256 } from "multiformats/hashes/sha2"
 
-const EXCHANGE_HOST = process.env.E2E_EXCHANGE_HOST ?? "quickstart-exchange-exchange:8080"
+const EXCHANGE_HOST = process.env.E2E_EXCHANGE_HOST ?? "quickstart-exchange-envoy:8080"
 const KVSTORE_ENVOY_HOST = process.env.E2E_KVSTORE_ENVOY_HOST ?? "quickstart-provider-envoy:8080"
 const CASHIER_URL = process.env.E2E_CASHIER_URL ?? "http://127.0.0.1:19092"
 const OUTPROXY_URL = process.env.E2E_OUTPROXY_URL ?? "http://127.0.0.1:19090"

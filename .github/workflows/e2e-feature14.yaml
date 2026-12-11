@@ -1,0 +1,153 @@
+name: User server integration
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      mining_environment:
+        description: 'Real faucet environment to debug; all tests both'
+        type: choice
+        default: all
+        options: [all, devnet, testnet, tiers, price-change]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') }}
+
+jobs:
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CLUSTER_NAME: feature14-${{ github.run_id }}-${{ github.run_attempt }}
+      FEATURE16_FOCUSED: ${{ github.event_name == 'workflow_dispatch' && inputs.mining_environment != 'all' && '1' || '0' }}
+      FEATURE16_MINING_ENVIRONMENTS: ${{ inputs.mining_environment == 'devnet' && 'devnet' || inputs.mining_environment == 'testnet' && 'testnet' || 'devnet testnet' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test deduction and authenticated feedback
+        if: env.FEATURE16_FOCUSED != '1'
+        run: go test ./infrastructure/internal/deduction
+      - name: Test multi-environment funding and admission
+        if: env.FEATURE16_FOCUSED != '1'
+        run: go test ./infrastructure/internal/meter ./infrastructure/internal/authz-http ./infrastructure/internal/account ./infrastructure/internal/exchange/server ./infrastructure/internal/exchange/store ./infrastructure/internal/index ./infrastructure/cmd/index-client
+      - name: Prepare kubeconfig
+        run: printf 'KUBECONFIG=%s/feature14.kubeconfig\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: Azure/setup-helm@v4
+        with:
+          version: v3.18.6
+      - name: Test Exchange funding-route rate limits
+        if: env.FEATURE16_FOCUSED != '1'
+        run: bash testing/feature14/exchange-funding-limit.sh
+      - uses: helm/kind-action@v1.13.0
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          kubeconfig: ${{ env.KUBECONFIG }}
+          node_image: kindest/node:v1.34.0
+          kubectl_version: v1.34.0
+      - uses: docker/setup-buildx-action@v3
+      - name: Build gateway image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/papp-gateway.Dockerfile
+          tags: paid-feature14-gateway:local
+          load: true
+          cache-from: type=gha,scope=feature16-gateway
+          cache-to: type=gha,mode=max,scope=feature16-gateway
+      - name: Build infrastructure image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/infrastructure.Dockerfile
+          tags: paid-feature14-meter:local
+          load: true
+          cache-from: type=gha,scope=feature16-infrastructure
+          cache-to: type=gha,mode=max,scope=feature16-infrastructure
+      - name: Build browser image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: testing/feature14/Dockerfile.browser
+          tags: paid-feature14-browser:local
+          load: true
+          cache-from: type=gha,scope=feature16-browser
+          cache-to: type=gha,mode=max,scope=feature16-browser
+      - name: Load images into Kind
+        run: kind load docker-image paid-feature14-gateway:local paid-feature14-meter:local paid-feature14-browser:local --name "$CLUSTER_NAME"
+      - name: Deploy and test Kubernetes workloads
+        run: bash testing/feature14/kubernetes.sh
+      - name: Deploy the separate metered provider
+        run: bash testing/feature14/deploy-provider.sh
+      - name: Deploy Exchange
+        id: exchange
+        run: bash testing/feature14/deploy-exchange.sh
+      - name: Test browser component fixture login and approval through deployed Envoy
+        if: env.FEATURE16_FOCUSED != '1'
+        run: bash testing/feature14/deployed-browser.sh
+      - name: Test browser component fixture mining and receipt recovery
+        if: env.FEATURE16_FOCUSED != '1'
+        run: bash testing/feature14/deployed-mining.sh
+      - name: Test real devnet browser mining without fixture credit
+        if: ${{ !cancelled() && steps.exchange.outcome == 'success' && (inputs.mining_environment == 'devnet' || inputs.mining_environment == 'all' || inputs.mining_environment == '') }}
+        env:
+          FEATURE16_MINING_ENVIRONMENTS: devnet
+        run: bash testing/feature14/no-cheating-mining.sh
+      - name: Test real testnet browser mining without fixture credit
+        if: ${{ !cancelled() && steps.exchange.outcome == 'success' && (inputs.mining_environment == 'testnet' || inputs.mining_environment == 'all' || inputs.mining_environment == '') }}
+        env:
+          FEATURE16_MINING_ENVIRONMENTS: testnet
+        run: bash testing/feature14/no-cheating-mining.sh
+      - name: Test real-funded tier selection and price changes
+        if: ${{ !cancelled() && steps.exchange.outcome == 'success' && (inputs.mining_environment == 'all' || inputs.mining_environment == 'tiers' || inputs.mining_environment == 'price-change' || inputs.mining_environment == '') }}
+        env:
+          FEATURE16_TIER_CASE: ${{ inputs.mining_environment == 'price-change' && 'price-change' || 'all' }}
+        run: bash testing/feature14/feature16-tiers.sh
+      - name: Failure diagnostics
+        if: failure()
+        run: |
+          for namespace in feature14-ci feature14-provider realworld-payments; do
+            kubectl -n "$namespace" get pods,jobs,events -o wide || true
+            kubectl -n "$namespace" describe pods || true
+            for pod in $(kubectl -n "$namespace" get pods -o name); do kubectl -n "$namespace" logs "$pod" --all-containers --tail=100 || true; done
+          done
+  user-server:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mining_environment == 'all' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: feature14-test
+          MYSQL_DATABASE: paid_user
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pfeature14-test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Install dependencies
+        run: |
+          for package in cashier client-auth ipfs papp-gateway papp-sdk router; do
+            (cd "applications/$package" && bun install --frozen-lockfile)
+          done
+          (cd testing && bun install --frozen-lockfile)
+      - name: Install Chromium
+        run: cd testing && bunx playwright install --with-deps chromium
+      - name: Test login, MySQL state, routing and proxy
+        run: |
+          mysql_host=127.0.0.1
+          if getent hosts mysql >/dev/null; then mysql_host=mysql; fi
+          export USER_SERVER_TEST_MYSQL="mysql://root:feature14-test@${mysql_host}:3306/paid_user"
+          bun test applications/cashier/src testing/fixtures applications/papp-sdk/src applications/papp-gateway/src applications/router/src testing/feature14 testing/shared/https-edge.test.ts

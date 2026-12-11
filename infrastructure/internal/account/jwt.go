@@ -15,11 +15,12 @@ import (
 )
 
 type jwtValidator struct {
-	audience        []string
-	issuers         map[string]keyfunc.Keyfunc
-	coinType        pb.CoinType
-	coinEnvironment pb.CoinEnvironment
-	redeemer        Redeemer
+	audience         []string
+	issuers          map[string]keyfunc.Keyfunc
+	coinType         pb.CoinType
+	coinEnvironment  pb.CoinEnvironment
+	redeemer         Redeemer
+	multiEnvironment bool
 }
 
 type Redeemer interface {
@@ -73,11 +74,12 @@ func newJwtValidator(conf *Config, redeemer Redeemer) (*jwtValidator, error) {
 		issuers[trusted.Issuer] = kf
 	}
 	return &jwtValidator{
-		audience:        []string{validAudience(conf.ValidAudience)},
-		issuers:         issuers,
-		coinType:        pb.CoinType(conf.ValidCoinType),
-		coinEnvironment: pb.CoinEnvironment(conf.ValidCoinEnvironment),
-		redeemer:        redeemer,
+		audience:         []string{validAudience(conf.ValidAudience)},
+		issuers:          issuers,
+		coinType:         pb.CoinType(conf.ValidCoinType),
+		coinEnvironment:  pb.CoinEnvironment(conf.ValidCoinEnvironment),
+		redeemer:         redeemer,
+		multiEnvironment: conf.MultiEnvironment,
 	}, nil
 }
 
@@ -101,22 +103,27 @@ type DepositJwtClaims struct {
 }
 
 func (v *jwtValidator) validate(ctx context.Context, token string) (int64, error) {
+	quantity, _, err := v.validateReceipt(ctx, token)
+	return quantity, err
+}
+
+func (v *jwtValidator) validateReceipt(ctx context.Context, token string) (int64, pb.CoinEnvironment, error) {
 	if token == "" {
-		return -1, fmt.Errorf("empty jwt")
+		return -1, 0, fmt.Errorf("empty jwt")
 	}
 	if v == nil || len(v.issuers) == 0 {
-		return -1, fmt.Errorf("JWT validation not configured (no trusted issuers)")
+		return -1, 0, fmt.Errorf("JWT validation not configured (no trusted issuers)")
 	}
 	if len(v.audience) == 0 {
-		return -1, fmt.Errorf("JWT validation not configured (no valid audience)")
+		return -1, 0, fmt.Errorf("JWT validation not configured (no valid audience)")
 	}
 	var unverified DepositJwtClaims
 	if _, _, err := jwt.NewParser().ParseUnverified(token, &unverified); err != nil {
-		return -1, fmt.Errorf("parse jwt issuer: %v", err)
+		return -1, 0, fmt.Errorf("parse jwt issuer: %v", err)
 	}
 	keyFunc, trusted := v.issuers[unverified.Issuer]
 	if !trusted {
-		return -1, fmt.Errorf("jwt validation: untrusted issuer %q", unverified.Issuer)
+		return -1, 0, fmt.Errorf("jwt validation: untrusted issuer %q", unverified.Issuer)
 	}
 	validators := make([]jwt.ParserOption, 0, 4)
 	validators = append(validators, jwt.WithValidMethods([]string{"EdDSA"}))
@@ -126,23 +133,23 @@ func (v *jwtValidator) validate(ctx context.Context, token string) (int64, error
 	var claims DepositJwtClaims
 	_, err := jwt.ParseWithClaims(token, &claims, keyFunc.Keyfunc, validators...)
 	if err != nil {
-		return -1, fmt.Errorf(
+		return -1, 0, fmt.Errorf(
 			"validate jwt: %v",
 			err,
 		)
 	}
 	if claims.Quantity <= 0 {
-		return -1, fmt.Errorf("quota not positive: %d", claims.Quantity)
+		return -1, 0, fmt.Errorf("quota not positive: %d", claims.Quantity)
 	}
 	if claims.CoinType != v.coinType {
-		return -1, fmt.Errorf(
+		return -1, 0, fmt.Errorf(
 			"expected coin %s but got %s",
 			v.coinType.String(),
 			claims.CoinType.String(),
 		)
 	}
-	if claims.CoinEnvironment != v.coinEnvironment {
-		return -1, fmt.Errorf(
+	if claims.CoinEnvironment < pb.CoinEnvironment_COIN_ENVIRONMENT_MAINNET || claims.CoinEnvironment > pb.CoinEnvironment_COIN_ENVIRONMENT_LOCALNET || (!v.multiEnvironment && claims.CoinEnvironment != v.coinEnvironment) {
+		return -1, 0, fmt.Errorf(
 			"expected environment %s but got %s",
 			v.coinEnvironment.String(),
 			claims.CoinEnvironment.String(),
@@ -153,7 +160,7 @@ func (v *jwtValidator) validate(ctx context.Context, token string) (int64, error
 		expiresAt = claims.ExpiresAt.Time
 	}
 	if err := v.redeemer.Redeem(ctx, claims.ID, expiresAt); err != nil {
-		return -1, fmt.Errorf("consume jwt: %w", err)
+		return -1, 0, fmt.Errorf("consume jwt: %w", err)
 	}
-	return claims.Quantity, nil
+	return claims.Quantity, claims.CoinEnvironment, nil
 }

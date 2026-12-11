@@ -40,11 +40,11 @@ test("signed OCI frontend runs from file:// and routes paid browser echo request
   expect(JSON.parse(new TextDecoder().decode(definition["behavior.json"])).behavior).toEqual(functionality.behavior)
   await advertise(proposer, await signAdvertisement(proposer, {
     functionality,
-    providers: [{ origin: echo, principal: owner, coinType: 1, coinEnvironment: 4, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 3600000).toISOString() }],
+    providers: [{ origin: echo, principal: owner, coinType: 1, coinEnvironment: 1, price: 1, updateTime: new Date().toISOString(), expireTime: new Date(Date.now() + 3600000).toISOString() }],
   }))
   const scoring = await Bun.file(root + "testing/routing/scoring.json").json()
   const publication = { maintainer: owner, name: "echo/frontend", tag: "v1" }
-  const files = await packFrontend(root + "examples/echo-server/frontend/index.ts", { indices: [index], providerScorings: [scoring], functionality }, await Bun.file(root + "examples/echo-server/frontend/index.html").text())
+  const files = await packFrontend(root + "examples/echo-server/frontend/standalone.ts", { indices: [index], providerScorings: [scoring], functionality }, await Bun.file(root + "examples/echo-server/frontend/index.html").text())
   await publishFiles(publishClient, publication, files)
   // The expected proposer is supplied by the launcher, not the downloaded page.
   await expect(downloadFiles(reader, { ...publication, maintainer: variantOwner })).rejects.toThrow()

@@ -24,6 +24,7 @@ const (
 	MeteredStorageService_CreateProtectedValueAnchor_FullMethodName = "/kvstore.v1.MeteredStorageService/CreateProtectedValueAnchor"
 	MeteredStorageService_GetProtectedValueAnchor_FullMethodName    = "/kvstore.v1.MeteredStorageService/GetProtectedValueAnchor"
 	MeteredStorageService_ProlongValue_FullMethodName               = "/kvstore.v1.MeteredStorageService/ProlongValue"
+	MeteredStorageService_RetainDAG_FullMethodName                  = "/kvstore.v1.MeteredStorageService/RetainDAG"
 	MeteredStorageService_Ping_FullMethodName                       = "/kvstore.v1.MeteredStorageService/Ping"
 )
 
@@ -36,6 +37,7 @@ type MeteredStorageServiceClient interface {
 	CreateProtectedValueAnchor(ctx context.Context, in *CreateProtectedValueAnchorRequest, opts ...grpc.CallOption) (*CreateProtectedValueAnchorResponse, error)
 	GetProtectedValueAnchor(ctx context.Context, in *GetProtectedValueAnchorRequest, opts ...grpc.CallOption) (*GetProtectedValueAnchorResponse, error)
 	ProlongValue(ctx context.Context, in *ProlongValueRequest, opts ...grpc.CallOption) (*ProlongValueResponse, error)
+	RetainDAG(ctx context.Context, in *RetainDAGRequest, opts ...grpc.CallOption) (*RetainDAGResponse, error)
 	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (*PingResponse, error)
 }
 
@@ -97,6 +99,16 @@ func (c *meteredStorageServiceClient) ProlongValue(ctx context.Context, in *Prol
 	return out, nil
 }
 
+func (c *meteredStorageServiceClient) RetainDAG(ctx context.Context, in *RetainDAGRequest, opts ...grpc.CallOption) (*RetainDAGResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RetainDAGResponse)
+	err := c.cc.Invoke(ctx, MeteredStorageService_RetainDAG_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *meteredStorageServiceClient) Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (*PingResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PingResponse)
@@ -116,6 +128,7 @@ type MeteredStorageServiceServer interface {
 	CreateProtectedValueAnchor(context.Context, *CreateProtectedValueAnchorRequest) (*CreateProtectedValueAnchorResponse, error)
 	GetProtectedValueAnchor(context.Context, *GetProtectedValueAnchorRequest) (*GetProtectedValueAnchorResponse, error)
 	ProlongValue(context.Context, *ProlongValueRequest) (*ProlongValueResponse, error)
+	RetainDAG(context.Context, *RetainDAGRequest) (*RetainDAGResponse, error)
 	Ping(context.Context, *PingRequest) (*PingResponse, error)
 	mustEmbedUnimplementedMeteredStorageServiceServer()
 }
@@ -141,6 +154,9 @@ func (UnimplementedMeteredStorageServiceServer) GetProtectedValueAnchor(context.
 }
 func (UnimplementedMeteredStorageServiceServer) ProlongValue(context.Context, *ProlongValueRequest) (*ProlongValueResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ProlongValue not implemented")
+}
+func (UnimplementedMeteredStorageServiceServer) RetainDAG(context.Context, *RetainDAGRequest) (*RetainDAGResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RetainDAG not implemented")
 }
 func (UnimplementedMeteredStorageServiceServer) Ping(context.Context, *PingRequest) (*PingResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Ping not implemented")
@@ -256,6 +272,24 @@ func _MeteredStorageService_ProlongValue_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MeteredStorageService_RetainDAG_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetainDAGRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MeteredStorageServiceServer).RetainDAG(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MeteredStorageService_RetainDAG_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MeteredStorageServiceServer).RetainDAG(ctx, req.(*RetainDAGRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MeteredStorageService_Ping_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PingRequest)
 	if err := dec(in); err != nil {
@@ -300,6 +334,10 @@ var MeteredStorageService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ProlongValue",
 			Handler:    _MeteredStorageService_ProlongValue_Handler,
+		},
+		{
+			MethodName: "RetainDAG",
+			Handler:    _MeteredStorageService_RetainDAG_Handler,
 		},
 		{
 			MethodName: "Ping",

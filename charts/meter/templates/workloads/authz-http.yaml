@@ -19,7 +19,10 @@ spec:
           env:
             - { name: LISTEN_ADDR, value: ":9192" }
             - { name: BALANCE_BACKEND, value: {{ .Values.balanceBackend | quote }} }
-            - { name: REDIS_ADDR, value: {{ .Values.redis.address | quote }} }
+            - { name: MULTI_ENVIRONMENT, value: {{ .Values.multiEnvironment | quote }} }
+            - { name: DEFAULT_COIN_TYPE, value: {{ .Values.account.validCoinType | quote }} }
+            - { name: DEFAULT_COIN_ENVIRONMENT, value: {{ .Values.account.validCoinEnvironment | quote }} }
+            - { name: REDIS_ADDR, value: {{ .Values.redis.address | default (printf "%s-redis:6379" (include "meter.fullname" .)) | quote }} }
             {{- if eq .Values.balanceBackend "exchange-db" }}
             - { name: EXCHANGE_DATABASE_URL, value: {{ .Values.exchangeDatabaseURL | quote }} }
             {{- end }}
