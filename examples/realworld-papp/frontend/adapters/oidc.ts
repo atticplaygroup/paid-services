@@ -12,10 +12,12 @@ export async function login() {
   Object.entries({ client_id: config().oidcClientID ?? 'realworld', response_type: 'code', scope: 'openid profile', redirect_uri: callbackURL(), code_challenge: challenge, code_challenge_method: 'S256', state, nonce }).forEach(([k,v]) => target.searchParams.set(k,v));
   location.assign(target.href);
 }
+export class OidcStateMismatch extends Error {}
+
 export async function callback() {
   const params = new URLSearchParams(location.search), pending = JSON.parse(sessionStorage.getItem('oidc') ?? 'null');
+  if (!pending || pending.state !== params.get('state')) throw new OidcStateMismatch('This sign-in attempt has expired or was replaced.');
   sessionStorage.removeItem('oidc');
-  if (!pending || pending.state !== params.get('state')) throw new Error('OIDC state mismatch');
   const origin = config().oidcOrigin ?? config().issuer;
   const response = await fetch(config().tokenEndpoint ?? (origin + '/token'), { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', client_id: config().oidcClientID ?? 'realworld', redirect_uri: callbackURL(), code: params.get('code') ?? '', code_verifier: pending.verifier }) });
   if (!response.ok) throw new Error('OIDC token exchange failed');

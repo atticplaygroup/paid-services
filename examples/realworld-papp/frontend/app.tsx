@@ -11,10 +11,20 @@ import Edit from '../baseapp/pages/editor/[slug]';
 import Settings from '../baseapp/pages/settings';
 import Login from '../baseapp/pages/login';
 import Register from '../baseapp/pages/register';
-import { callback, conduitBasePath } from './adapters/oidc';
+import { callback, conduitBasePath, OidcStateMismatch } from './adapters/oidc';
 import NotFound from '../baseapp/pages/404';
 const page = (Component: any) => <App Component={Component} pageProps={{}} router={null as any} />;
-if (location.pathname === conduitBasePath + '/callback') callback().catch(error => { document.getElementById('root')!.textContent = error.message; });
+if (location.pathname === conduitBasePath + '/callback') callback().catch(error => {
+  const root = document.getElementById('root')!;
+  root.textContent = error.message;
+  if (error instanceof OidcStateMismatch) {
+    history.replaceState(null, '', conduitBasePath + '/callback');
+    const retry = document.createElement('a');
+    retry.href = conduitBasePath + '/login';
+    retry.textContent = 'Sign in again';
+    root.append(document.createElement('br'), retry);
+  }
+});
 else getDailyBudget().then(budget => {
   const label = document.createElement('p'); label.textContent = 'Daily budget: ';
   const value = document.createElement('span'); value.id = 'daily-budget'; value.textContent = budget.dailyBudget; label.append(value); document.body.append(label);
