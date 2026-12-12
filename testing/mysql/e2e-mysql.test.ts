@@ -273,19 +273,26 @@ exec "$REAL_ORAS" "$@"
     }
     const wrapper = join(directory, "bin")
     const downloadLog = join(directory, "downloads")
+    const operationLog = join(directory, "aws-operations")
     mkdirSync(wrapper)
     writeFileSync(downloadLog, "")
+    writeFileSync(operationLog, "")
     writeFileSync(join(wrapper, "aws"), `#!/bin/bash
+previous=
 for arg in "$@"; do
-  if [[ "$arg" == s3://*/binlogs/* ]]; then printf '%s\\n' "$arg" >> "$DOWNLOAD_LOG"; fi
+  if [[ "$arg" == head-object || "$arg" == list-objects-v2 ]]; then printf '%s\\n' "$arg" >> "$AWS_OPERATION_LOG"; fi
+  if [[ "$previous" == cp && "$arg" == s3://*/binlogs/* ]]; then printf '%s\\n' "$arg" >> "$DOWNLOAD_LOG"; fi
+  previous=$arg
 done
 exec "$REAL_AWS" "$@"
 `)
     chmodSync(join(wrapper, "aws"), 0o755)
-    const replay = () => command("import.sh", [], {
-      ...env, ...databaseEnv("replica"), IMPORT_MODE: "replay",
+    const observedAws = {
       PATH: `${wrapper}:${process.env.PATH}`, REAL_AWS: command("sh", ["-c", "command -v aws"]).trim(),
-      DOWNLOAD_LOG: downloadLog,
+      DOWNLOAD_LOG: downloadLog, AWS_OPERATION_LOG: operationLog,
+    }
+    const replay = () => command("import.sh", [], {
+      ...env, ...databaseEnv("replica"), IMPORT_MODE: "replay", ...observedAws,
     })
     const batches = () => readdirSync(join(directory, "deltas")).sort().map(batch => join(directory, "deltas", batch))
     const objects = (batch: string) => readFileSync(join(batch, "layers.tsv"), "utf8").trim().split("\n")
@@ -294,7 +301,7 @@ exec "$REAL_AWS" "$@"
     try {
       sql("proposer", "USE user_profile; CREATE TABLE s3_replay_counter (id INT PRIMARY KEY, value INT); INSERT INTO s3_replay_counter VALUES (1, 1)")
       const first = publish("delta")
-      command("sync.sh", [], { ...env, DELTA_TAG: first.delta })
+      command("sync.sh", [], { ...env, ...observedAws, DELTA_TAG: first.delta })
       const path = readFileSync(join(directory, "baseline-path"), "utf8").trim()
       expect(readdirSync(path).sort()).toEqual(["@.done.json", "@.json"])
       command("import.sh", [], { ...env, ...databaseEnv("replica"), IMPORT_MODE: "restore" })
@@ -309,7 +316,7 @@ exec "$REAL_AWS" "$@"
 
       sql("proposer", "USE user_profile; UPDATE s3_replay_counter SET value=value+1 WHERE id=1")
       const second = publish("delta")
-      command("sync.sh", [], { ...env, DELTA_TAG: second.delta })
+      command("sync.sh", [], { ...env, ...observedAws, DELTA_TAG: second.delta })
       const [, secondBatch] = batches()
       const secondObjects = objects(secondBatch)
       const newObjects = secondObjects.filter(object => !firstObjects.includes(object))
@@ -319,6 +326,7 @@ exec "$REAL_AWS" "$@"
       replay()
       expect(downloads()).toEqual(newObjects.sort())
       expect(sql("replica", "SELECT * FROM user_profile.s3_replay_counter")).toBe("1\t2")
+      expect(readFileSync(operationLog, "utf8").trim().split("\n")).toEqual(["list-objects-v2", "list-objects-v2"])
       expect(gtids(sql("replica", "SELECT @@GLOBAL.gtid_executed"))).toBe(gtids(second.deltaGtidEnd))
     } finally {
       rmSync(directory, { recursive: true, force: true })

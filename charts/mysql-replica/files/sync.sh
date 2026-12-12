@@ -22,6 +22,22 @@ aws_s3() {
   aws "${args[@]}" "$@"
 }
 s3() { aws_s3 s3 "$@"; }
+declare -A existing_binlogs=()
+binlog_inventory_loaded=false
+load_binlog_inventory() {
+  [[ "$binlog_inventory_loaded" == false ]] || return 0
+  # AWS CLI paginates this inventory. Avoid starting a Python process and an
+  # HTTP request for every previously verified, immutable binlog object.
+  aws_s3 s3api list-objects-v2 --bucket "$S3_BUCKET" \
+    --prefix "${S3_PREFIX:-mysql}/binlogs/" \
+    --query 'Contents[].[Key,Size]' --output text > "$stage/binlog-inventory.tsv"
+  local object_key size
+  while IFS=$'\t' read -r object_key size; do
+    [[ "$size" =~ ^[0-9]+$ ]] || continue
+    existing_binlogs["$object_key"]=$size
+  done < "$stage/binlog-inventory.tsv"
+  binlog_inventory_loaded=true
+}
 artifact_layers() {
   local manifest=$1 kind=$2
   jq -e --arg kind "$kind" '
@@ -40,6 +56,7 @@ s3_upload_artifact() {
   oras manifest fetch "${oras_transport[@]}" "$OCI_ADDRESS/$repo:$tag" > "$manifest"
   mkdir -p "$stage/$kind"
   artifact_layers "$manifest" "$kind" > "$stage/layers.tsv"
+  [[ "$kind" != delta ]] || load_binlog_inventory
   while IFS=$'\t' read -r digest size filename; do
     object_key="$prefix/$filename"
     if [[ "$kind" == delta ]]; then
@@ -49,7 +66,7 @@ s3_upload_artifact() {
     fi
     printf '%s\t%s\t%s\t%s\n' "$digest" "$size" "$filename" "$object_key" >> "$stage/$kind/layers.tsv"
     if [[ "$kind" == delta && -f "$completed" ]] &&
-        [[ $(aws_s3 s3api head-object --bucket "$S3_BUCKET" --key "$object_key" --query ContentLength --output text) == "$size" ]]; then
+        [[ ${existing_binlogs["$object_key"]:-} == "$size" ]]; then
       continue
     fi
     # Stream large layers without local copies. Verify their digest before
@@ -67,7 +84,10 @@ s3_upload_artifact() {
     wait "$hash_pid"
     rm "$stage/hash-pipe"
     [[ "$(cut -d ' ' -f 1 "$stage/hash")" == "${digest#sha256:}" ]] || { echo "OCI digest mismatch: $filename" >&2; return 1; }
-    [[ "$kind" != delta ]] || touch "$completed"
+    if [[ "$kind" == delta ]]; then
+      touch "$completed"
+      existing_binlogs["$object_key"]=$size
+    fi
   done < "$stage/layers.tsv"
   printf '%s\n' "$prefix" > "$stage/$kind/s3-prefix"
   if [[ "$kind" == baseline ]]; then
